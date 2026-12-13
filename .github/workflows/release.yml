@@ -42,15 +42,18 @@ jobs:
             $clean = $tag.TrimStart('v', 'V').Split('-')[0]
             if ($clean -match '^\d+\.\d+\.\d+$') {
               "version=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "info_version=$($tag.TrimStart('v', 'V'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "base_tag=v$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             } else {
               "version=1.5.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "info_version=1.5.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "base_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             }
           } else {
             "version=1.5.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "info_version=1.5.0-dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             "tag=dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             "base_tag=dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
@@ -103,6 +106,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $v = "${{ steps.ver.outputs.version }}"
+          $infoVer = "${{ steps.ver.outputs.info_version }}"
           $buildStandalone = "${{ steps.ver.outputs.build_standalone }}" -eq "true"
 
           function Assemble-UniLexLayout {
@@ -126,6 +130,7 @@ jobs:
               -p:WindowsAppSDKSelfContained=$scFlag `
               -p:WindowsAppSdkBootstrapInitialize=$bsFlag `
               -p:Version=$v `
+              -p:InformationalVersion=$infoVer `
               -p:AssemblyVersion="$v.0" `
               -p:FileVersion="$v.0" `
               -o $appDir
@@ -163,6 +168,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $v = "${{ steps.ver.outputs.version }}"
+          $infoVer = "${{ steps.ver.outputs.info_version }}"
           $buildStandalone = "${{ steps.ver.outputs.build_standalone }}" -eq "true"
           $has7z = $null -ne (Get-Command 7z -ErrorAction SilentlyContinue)
 

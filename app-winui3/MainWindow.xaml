@@ -1333,14 +1333,30 @@
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="16">
                             <StackPanel Spacing="14">
-                                <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
-                                    <Image x:Name="AboutIcon" Width="48" Height="48" />
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AboutTitleText" Text="UniLex · 译典 v1.4.0" Style="{ThemeResource SubtitleTextBlockStyle}" FontSize="18" />
-                                        <TextBlock Text="WinUI 3 (.NET 8) + Rust 原生内核 · 全自动 Unity 游戏汉化部署工具"
-                                                   FontSize="12" Opacity="0.7" />
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                                        <Image x:Name="AboutIcon" Width="48" Height="48" />
+                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="AboutTitleText" Text="UniLex · 译典 v1.5.0" Style="{ThemeResource SubtitleTextBlockStyle}" FontSize="18" />
+                                            <TextBlock Text="WinUI 3 (.NET 8) + Rust 原生内核 · 全自动 Unity 游戏汉化部署工具"
+                                                       FontSize="12" Opacity="0.7" />
+                                        </StackPanel>
                                     </StackPanel>
-                                </StackPanel>
+                                    <ComboBox x:Name="UpdateChannelBox"
+                                              Grid.Column="1"
+                                              Header="软件更新通道"
+                                              Width="196"
+                                              VerticalAlignment="Center"
+                                              SelectionChanged="UpdateChannelBox_SelectionChanged"
+                                              ToolTipService.ToolTip="正式版仅接收稳定版更新；切换测试版可第一时间通过自更新体验 Beta 预发布版">
+                                        <x:String>正式版 (Stable · 推荐)</x:String>
+                                        <x:String>测试版 (Beta · 抢鲜体验)</x:String>
+                                    </ComboBox>
+                                </Grid>
 
                                 <StackPanel Orientation="Horizontal" Spacing="10">
                                     <Button x:Name="CheckAppUpdateBtn" Style="{ThemeResource AccentButtonStyle}" Click="CheckAppUpdate_Click">

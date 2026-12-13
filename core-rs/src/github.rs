@@ -60,6 +60,7 @@ pub struct AppUpdateInfo {
     pub current_version: String,
     pub latest_version: String,
     pub has_update: bool,
+    pub is_prerelease: bool,
     pub release_notes: String,
     pub download_url: String,
     pub asset_name: String,
@@ -534,10 +535,92 @@ fn select_app_update_asset<'a>(assets: &'a [GhAsset], is_standalone: bool) -> Op
     }
 }
 
+fn fetch_newest_any_release_via_web(
+    client: &Client,
+    owner: &str,
+    repo: &str,
+) -> Result<Option<GhRelease>, String> {
+    let url = format!("https://github.com/{}/{}/releases", owner, repo);
+    let label = format!("{}/{} 全部 Release（含测试版）", owner, repo);
+    let resp = get_with_retry(client, &url, None, &label)?;
+    if resp.status().as_u16() == 404 {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(format!("获取 {} 返回 HTTP {}", label, resp.status().as_u16()));
+    }
+    let html = resp
+        .text()
+        .map_err(|e| format!("读取 {} 页面失败: {}", label, e))?;
+
+    let marker = format!("/{}/{}/releases/tag/", owner, repo);
+    let marker_lower = marker.to_ascii_lowercase();
+    let html_lower = html.to_ascii_lowercase();
+
+    let mut pos = 0;
+    let mut best_tag: Option<String> = None;
+    while let Some(idx) = html_lower[pos..].find(&marker_lower) {
+        let start = pos + idx + marker.len();
+        if let Some(end_rel) = html[start..].find(['"', '\'', '?', '#', '<']) {
+            let candidate = html[start..start + end_rel].trim().to_string();
+            if !candidate.is_empty() {
+                if best_tag
+                    .as_deref()
+                    .map(|cur| is_newer_version(cur, &candidate))
+                    .unwrap_or(true)
+                {
+                    best_tag = Some(candidate);
+                }
+            }
+            pos = start + end_rel;
+        } else {
+            break;
+        }
+    }
+
+    let tag = match best_tag {
+        Some(t) => t,
+        None => return Ok(None),
+    };
+
+    let assets = fetch_tag_assets_via_web(client, owner, repo, &tag)?;
+    let prerelease = tag.contains('-');
+    Ok(Some(GhRelease {
+        tag_name: tag.clone(),
+        html_url: format!("https://github.com/{}/{}/releases/tag/{}", owner, repo, tag),
+        body: None,
+        prerelease,
+        assets,
+    }))
+}
+
+fn fetch_newest_any_release_resilient(
+    client: &Client,
+    owner: &str,
+    repo: &str,
+    label: &str,
+) -> Result<Option<GhRelease>, String> {
+    match fetch_newest_any_release_via_web(client, owner, repo) {
+        Ok(Some(rel)) => Ok(Some(rel)),
+        Ok(None) => Ok(None),
+        Err(web_err) => {
+            let api_url = format!(
+                "https://api.github.com/repos/{}/{}/releases?per_page=5",
+                owner, repo
+            );
+            match fetch_json::<Vec<GhRelease>>(client, &api_url, label) {
+                Ok(list) => Ok(list.into_iter().next()),
+                Err(api_err) => Err(format!("{}；API 回退也失败：{}", web_err, api_err)),
+            }
+        }
+    }
+}
+
 pub fn check_app_update(
     owner: &str,
     repo: &str,
     current_version: &str,
+    include_prerelease: bool,
 ) -> Result<AppUpdateInfo, String> {
     let owner = owner.trim();
     let repo = repo.trim();
@@ -546,7 +629,11 @@ pub fn check_app_update(
     }
 
     let client = build_api_client()?;
-    let rel_opt = fetch_latest_release_resilient(&client, owner, repo, "UniLex 应用更新")?;
+    let rel_opt = if include_prerelease {
+        fetch_newest_any_release_resilient(&client, owner, repo, "UniLex 测试版更新")?
+    } else {
+        fetch_latest_release_resilient(&client, owner, repo, "UniLex 应用更新")?
+    };
 
     let release = match rel_opt {
         Some(r) => r,
@@ -555,6 +642,7 @@ pub fn check_app_update(
                 current_version: current_version.to_string(),
                 latest_version: current_version.to_string(),
                 has_update: false,
+                is_prerelease: false,
                 release_notes: String::new(),
                 download_url: String::new(),
                 asset_name: String::new(),
@@ -571,11 +659,13 @@ pub fn check_app_update(
     };
 
     let has_update = is_newer_version(current_version, &release.tag_name);
+    let is_prerelease = release.prerelease || release.tag_name.contains('-');
 
     Ok(AppUpdateInfo {
         current_version: current_version.to_string(),
         latest_version: release.tag_name,
         has_update,
+        is_prerelease,
         release_notes: release.body.unwrap_or_default(),
         download_url,
         asset_name,
@@ -638,19 +728,55 @@ pub fn apply_mirror(url: &str, mirror_prefix: &str) -> String {
     }
 }
 
-fn parse_semver(v: &str) -> (u64, u64, u64) {
+fn parse_semver_full(v: &str) -> ((u64, u64, u64), Option<String>) {
     let trimmed = v.trim().trim_start_matches(['v', 'V']);
-    let core = trimmed.split('-').next().unwrap_or(trimmed);
+    let no_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let (core, pre) = match no_build.split_once('-') {
+        Some((c, p)) if !p.is_empty() => (c, Some(p.to_ascii_lowercase())),
+        _ => (no_build, None),
+    };
     let mut parts = core.split('.').map(|s| s.parse::<u64>().unwrap_or(0));
-    (
+    let tuple = (
         parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),
-    )
+    );
+    (tuple, pre)
+}
+
+fn compare_prerelease(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut ia = a.split('.');
+    let mut ib = b.split('.');
+    loop {
+        match (ia.next(), ib.next()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(sa), Some(sb)) => {
+                let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
+                    (Ok(na), Ok(nb)) => na.cmp(&nb),
+                    _ => sa.cmp(sb),
+                };
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
 }
 
 fn is_newer_version(current: &str, latest: &str) -> bool {
-    parse_semver(latest) > parse_semver(current)
+    let (c_core, c_pre) = parse_semver_full(current);
+    let (l_core, l_pre) = parse_semver_full(latest);
+    if l_core != c_core {
+        return l_core > c_core;
+    }
+    match (c_pre, l_pre) {
+        (Some(_), None) => true,  // 1.5.0-beta.1 -> 1.5.0 正式版更高
+        (None, Some(_)) => false, // 1.5.0 -> 1.5.0-beta.1 不算更新
+        (None, None) => false,
+        (Some(cp), Some(lp)) => compare_prerelease(&lp, &cp) == std::cmp::Ordering::Greater,
+    }
 }
 
 #[cfg(test)]
@@ -664,6 +790,13 @@ mod tests {
         assert!(is_newer_version("v1.2.9", "v1.10.0"));
         assert!(!is_newer_version("1.0.0", "v1.0.0"));
         assert!(!is_newer_version("1.2.0", "v1.1.9"));
+        // SemVer 预发布版本对比
+        assert!(is_newer_version("1.4.0", "v1.5.0-beta.1"));
+        assert!(is_newer_version("1.5.0-beta.1", "v1.5.0-beta.2"));
+        assert!(is_newer_version("1.5.0-beta.2", "v1.5.0-beta.10"));
+        assert!(is_newer_version("1.5.0-beta.1", "v1.5.0"));
+        assert!(!is_newer_version("1.5.0", "v1.5.0-beta.1"));
+        assert!(!is_newer_version("1.5.0-beta.1", "v1.5.0-beta.1"));
     }
 
     #[test]

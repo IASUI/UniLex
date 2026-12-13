@@ -143,6 +143,7 @@ public sealed record AppUpdateDto(
     [property: JsonPropertyName("current_version")] string CurrentVersion,
     [property: JsonPropertyName("latest_version")] string LatestVersion,
     [property: JsonPropertyName("has_update")] bool HasUpdate,
+    [property: JsonPropertyName("is_prerelease")] bool IsPrerelease,
     [property: JsonPropertyName("release_notes")] string ReleaseNotes,
     [property: JsonPropertyName("download_url")] string DownloadUrl,
     [property: JsonPropertyName("asset_name")] string AssetName,
@@ -207,7 +208,7 @@ public static partial class NativeCore
     private static partial IntPtr clear_cache(string cacheDir);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial IntPtr check_app_update(string owner, string repo, string currentVersion);
+    private static partial IntPtr check_app_update_channel(string owner, string repo, string currentVersion, byte includePrerelease);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr download_app_update(string downloadUrl, string mirrorPrefix, string targetZipPath);
@@ -295,8 +296,8 @@ public static partial class NativeCore
     public static ApiEnvelope<string> ClearCache(string cacheDir) =>
         Parse<string>(ConsumeRustString(clear_cache(cacheDir)));
 
-    public static ApiEnvelope<AppUpdateDto> CheckAppUpdate(string owner, string repo, string currentVersion) =>
-        Parse<AppUpdateDto>(ConsumeRustString(check_app_update(owner, repo, currentVersion)));
+    public static ApiEnvelope<AppUpdateDto> CheckAppUpdate(string owner, string repo, string currentVersion, bool includePrerelease = false) =>
+        Parse<AppUpdateDto>(ConsumeRustString(check_app_update_channel(owner, repo, currentVersion, includePrerelease ? (byte)1 : (byte)0)));
 
     public static ApiEnvelope<string> DownloadAppUpdate(string downloadUrl, string mirrorPrefix, string targetZipPath) =>
         Parse<string>(ConsumeRustString(download_app_update(downloadUrl, mirrorPrefix, targetZipPath)));

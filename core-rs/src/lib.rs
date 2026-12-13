@@ -123,7 +123,22 @@ pub extern "C" fn check_app_update(
         let owner = from_c_str(owner_ptr);
         let repo = from_c_str(repo_ptr);
         let current = from_c_str(current_version_ptr);
-        github::check_app_update(&owner, &repo, &current)
+        github::check_app_update(&owner, &repo, &current, false)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn check_app_update_channel(
+    owner_ptr: *const c_char,
+    repo_ptr: *const c_char,
+    current_version_ptr: *const c_char,
+    include_prerelease: u8,
+) -> *mut c_char {
+    ffi_guard(|| {
+        let owner = from_c_str(owner_ptr);
+        let repo = from_c_str(repo_ptr);
+        let current = from_c_str(current_version_ptr);
+        github::check_app_update(&owner, &repo, &current, include_prerelease != 0)
     })
 }
 

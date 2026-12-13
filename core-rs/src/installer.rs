@@ -181,11 +181,12 @@ pub fn install_and_configure(mut cfg: InstallConfig) -> Result<String, String> {
         _ => info.recommended_loader.as_str(),
     };
 
-    let cache_root_opt = if cfg.cache_dir.trim().is_empty() {
+    let cache_root_buf = if cfg.cache_dir.trim().is_empty() {
         None
     } else {
-        Some(Path::new(cfg.cache_dir.trim()))
+        Some(std::path::PathBuf::from(cfg.cache_dir.trim()))
     };
+    let cache_root_opt = cache_root_buf.as_deref();
 
     progress::check_cancelled()?;
     progress::report("正在获取 BepInEx 与 XUnity 版本信息...", 0, 0, 0);
@@ -208,7 +209,8 @@ pub fn install_and_configure(mut cfg: InstallConfig) -> Result<String, String> {
     };
 
     let client = build_download_client()?;
-    let game_root = Path::new(&cfg.game_dir);
+    let game_root_buf = std::path::PathBuf::from(&cfg.game_dir);
+    let game_root = game_root_buf.as_path();
 
     if effective_loader == "ReiPatcher" {
         return install_reipatcher_mode(

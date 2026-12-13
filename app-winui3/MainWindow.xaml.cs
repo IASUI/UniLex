@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -26,6 +27,7 @@ namespace UniLex;
 internal sealed class UserSettings
 {
     public string Theme { get; set; } = "System"; // "System" | "Light" | "Dark"
+    public string UpdateChannel { get; set; } = "Stable"; // "Stable" | "Beta"
     public string MirrorPrefix { get; set; } = "";
     public string Endpoint { get; set; } = "GoogleTranslateV2";
     public string FromLang { get; set; } = "ja";
@@ -75,8 +77,14 @@ public sealed partial class MainWindow : Window
     {
         get
         {
+            var infoVer = typeof(MainWindow).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(infoVer))
+            {
+                return infoVer.Split('+')[0].Trim();
+            }
             var v = typeof(MainWindow).Assembly.GetName().Version;
-            return v is null ? "1.4.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+            return v is null ? "1.5.0" : $"{v.Major}.{v.Minor}.{v.Build}";
         }
     }
 
@@ -1612,6 +1620,7 @@ public sealed partial class MainWindow : Window
             "Dark" => 2,
             _ => 0
         };
+        UpdateChannelBox.SelectedIndex = string.Equals(_settings.UpdateChannel, "Beta", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
     }
 
     private static void SelectComboValue(ComboBox box, string value)
@@ -1708,6 +1717,15 @@ public sealed partial class MainWindow : Window
         SyncTitleBarColors();
     }
 
+    private void UpdateChannelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing) return;
+        _settings.UpdateChannel = UpdateChannelBox.SelectedIndex == 1 ? "Beta" : "Stable";
+        SaveSettings();
+        var chText = _settings.UpdateChannel == "Beta" ? "测试版 (Beta)" : "正式版 (Stable)";
+        AppUpdateStatusText.Text = $"已切换至「{chText}」更新通道，点击「检查软件更新」即可检测该通道最新版本。";
+    }
+
     private void MirrorPresetDirect_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "";
     private void MirrorPresetGhfast_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "https://ghfast.top/";
     private void MirrorPresetGhproxy_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "https://gh-proxy.com/";
@@ -1720,22 +1738,26 @@ public sealed partial class MainWindow : Window
 
     private async Task CheckAppUpdateAsync(bool silentIfLatest)
     {
+        bool includePrerelease = string.Equals(_settings.UpdateChannel, "Beta", StringComparison.OrdinalIgnoreCase);
+        var chLabel = includePrerelease ? "测试版 (Beta)" : "正式版 (Stable)";
+
         if (!silentIfLatest)
         {
-            AppUpdateStatusText.Text = $"正在检查 {RepoOwner}/{RepoName} 最新版本...";
-            SetBusy(true, $"正在检查 {RepoOwner}/{RepoName} 最新版本...");
+            AppUpdateStatusText.Text = $"正在检查 {RepoOwner}/{RepoName} {chLabel}最新版本...";
+            SetBusy(true, $"正在检查 {RepoOwner}/{RepoName} {chLabel}最新版本...");
         }
 
         try
         {
-            var res = await Task.Run(() => NativeCore.CheckAppUpdate(RepoOwner, RepoName, CurrentVersion));
+            var res = await Task.Run(() => NativeCore.CheckAppUpdate(RepoOwner, RepoName, CurrentVersion, includePrerelease));
             if (res.Ok && res.Data is not null)
             {
                 var info = res.Data;
                 if (info.HasUpdate)
                 {
                     _pendingAppUpdate = info;
-                    AppUpdateBar.Title = $"发现 UniLex 新版本 {info.LatestVersion}";
+                    var badgeText = info.IsPrerelease ? "测试版 (Pre-release)" : "正式版";
+                    AppUpdateBar.Title = $"发现 UniLex {badgeText} {info.LatestVersion}";
                     AppUpdateBar.Message = string.IsNullOrEmpty(info.DownloadUrl)
                         ? $"当前版本 v{CurrentVersion}，请前往 GitHub Releases 页面手动下载新版。"
                         : $"当前版本 v{CurrentVersion}，点击“立即更新”将自动下载 {info.AssetName} 并重启应用。";
@@ -1746,20 +1768,20 @@ public sealed partial class MainWindow : Window
                     ApplyAppUpdateBtn.IsEnabled = hasZip;
                     ApplyAppUpdateMirrorBtn.IsEnabled = hasZip;
                     AppUpdateBar.IsOpen = true;
-                    AppUpdateStatusText.Text = $"发现新版本 {info.LatestVersion}（当前 v{CurrentVersion}），请点击顶部横幅立即更新。";
-                    AppendLog($"检测到 UniLex 新版本: {info.LatestVersion} (当前 v{CurrentVersion})");
+                    AppUpdateStatusText.Text = $"发现{badgeText} {info.LatestVersion}（当前 v{CurrentVersion}），请点击顶部横幅立即更新。";
+                    AppendLog($"检测到 UniLex {badgeText}: {info.LatestVersion} (当前 v{CurrentVersion})");
                 }
                 else if (!silentIfLatest)
                 {
                     _pendingAppUpdate = null;
                     AppUpdateBar.Title = "当前已是最新版本";
-                    AppUpdateBar.Message = $"UniLex v{CurrentVersion} 已是最新正式版（远端最新：{info.LatestVersion}）。";
+                    AppUpdateBar.Message = $"UniLex v{CurrentVersion} 已是当前「{chLabel}」通道最新（远端：{info.LatestVersion}）。";
                     AppUpdateBar.Severity = InfoBarSeverity.Success;
                     ApplyAppUpdateBtn.Visibility = Visibility.Collapsed;
                     ApplyAppUpdateMirrorBtn.Visibility = Visibility.Collapsed;
                     AppUpdateBar.IsOpen = true;
-                    AppUpdateStatusText.Text = $"当前已是最新版本 (v{CurrentVersion})。";
-                    AppendLog($"UniLex 已是最新版本 (v{CurrentVersion})。");
+                    AppUpdateStatusText.Text = $"当前已是「{chLabel}」通道最新版本 (v{CurrentVersion})。";
+                    AppendLog($"UniLex 已是「{chLabel}」通道最新版本 (v{CurrentVersion})。");
                 }
             }
             else if (!silentIfLatest)
