@@ -1,0 +1,97 @@
+name: Build & Release UniLex Portable
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $tag = "${{ github.ref_name }}"
+            $clean = $tag.TrimStart('v', 'V').Split('-')[0]
+            if ($clean -match '^\d+\.\d+\.\d+$') {
+              "version=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            } else {
+              "version=1.0.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            }
+          } else {
+            "version=1.0.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "tag=dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Test & Build Rust Core
+        working-directory: core-rs
+        shell: pwsh
+        run: |
+          cargo test
+          cargo build --release
+
+      - name: Publish WinUI 3 Portable
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          dotnet publish app-winui3/UniLex.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:Platform=x64 `
+            --self-contained true `
+            -p:WindowsPackageType=None `
+            -p:WindowsAppSDKSelfContained=true `
+            -p:Version=$v `
+            -p:AssemblyVersion="$v.0" `
+            -p:FileVersion="$v.0" `
+            -o dist/UniLex-win-x64
+
+          if (-not (Test-Path "dist/UniLex-win-x64/UniLex.exe")) { throw "Missing UniLex.exe" }
+          if (-not (Test-Path "dist/UniLex-win-x64/unilex_core.dll")) { throw "Missing unilex_core.dll" }
+
+      - name: Package Portable ZIP & SHA256
+        shell: pwsh
+        run: |
+          $zipPath = "dist/UniLex-Portable-win-x64.zip"
+          Compress-Archive -Path "dist/UniLex-win-x64/*" -DestinationPath $zipPath -CompressionLevel Optimal
+          $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  UniLex-Portable-win-x64.zip" | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniLex-Portable-win-x64
+          path: |
+            dist/UniLex-Portable-win-x64.zip
+            dist/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "UniLex ${{ github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            dist/UniLex-Portable-win-x64.zip
+            dist/SHA256SUMS.txt

@@ -1,0 +1,124 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace UniLex;
+
+public sealed record InstallRequest(
+    [property: JsonPropertyName("game_dir")] string GameDir,
+    [property: JsonPropertyName("endpoint")] string Endpoint,
+    [property: JsonPropertyName("from_lang")] string FromLang,
+    [property: JsonPropertyName("target_lang")] string TargetLang,
+    [property: JsonPropertyName("mirror_prefix")] string MirrorPrefix,
+    [property: JsonPropertyName("fallback_tmp_font")] string FallbackTmpFont,
+    [property: JsonPropertyName("force_reinstall_bepinex")] bool ForceReinstallBepInEx
+);
+
+public sealed record UninstallRequest(
+    [property: JsonPropertyName("game_dir")] string GameDir,
+    [property: JsonPropertyName("backup_translations")] bool BackupTranslations
+);
+
+public sealed record ApiEnvelope<T>(
+    [property: JsonPropertyName("ok")] bool Ok,
+    [property: JsonPropertyName("data")] T? Data,
+    [property: JsonPropertyName("error")] string? Error
+);
+
+public sealed record GameInfoDto(
+    [property: JsonPropertyName("game_dir")] string GameDir,
+    [property: JsonPropertyName("exe_name")] string? ExeName,
+    [property: JsonPropertyName("data_dir_name")] string? DataDirName,
+    [property: JsonPropertyName("arch")] string Arch,
+    [property: JsonPropertyName("backend")] string Backend,
+    [property: JsonPropertyName("has_bepinex")] bool HasBepInEx,
+    [property: JsonPropertyName("has_xunity")] bool HasXUnity,
+    [property: JsonPropertyName("has_config")] bool HasConfig,
+    [property: JsonPropertyName("translation_dir")] string? TranslationDir
+);
+
+public sealed record PluginUpdateDto(
+    [property: JsonPropertyName("xunity_version")] string XUnityVersion,
+    [property: JsonPropertyName("xunity_mono_url")] string XUnityMonoUrl,
+    [property: JsonPropertyName("xunity_il2cpp_url")] string XUnityIl2CppUrl,
+    [property: JsonPropertyName("bepinex5_version")] string BepInEx5Version,
+    [property: JsonPropertyName("bepinex5_x64_url")] string BepInEx5X64Url,
+    [property: JsonPropertyName("bepinex5_x86_url")] string BepInEx5X86Url,
+    [property: JsonPropertyName("bepinex6_il2cpp_version")] string BepInEx6Il2CppVersion,
+    [property: JsonPropertyName("bepinex6_il2cpp_x64_url")] string BepInEx6Il2CppX64Url,
+    [property: JsonPropertyName("bepinex6_il2cpp_x86_url")] string BepInEx6Il2CppX86Url
+);
+
+public sealed record AppUpdateDto(
+    [property: JsonPropertyName("current_version")] string CurrentVersion,
+    [property: JsonPropertyName("latest_version")] string LatestVersion,
+    [property: JsonPropertyName("has_update")] bool HasUpdate,
+    [property: JsonPropertyName("release_notes")] string ReleaseNotes,
+    [property: JsonPropertyName("download_url")] string DownloadUrl,
+    [property: JsonPropertyName("asset_name")] string AssetName,
+    [property: JsonPropertyName("html_url")] string HtmlUrl
+);
+
+public static partial class NativeCore
+{
+    private const string DllName = "unilex_core.dll";
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr detect_game(string dir);
+
+    [LibraryImport(DllName)]
+    private static partial IntPtr check_updates();
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr install_and_configure(string configJson);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr uninstall_l10n(string configJson);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr check_app_update(string owner, string repo, string currentVersion);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr download_app_update(string downloadUrl, string mirrorPrefix, string targetZipPath);
+
+    [LibraryImport(DllName)]
+    private static partial void free_string(IntPtr ptr);
+
+    private static string ConsumeRustString(IntPtr ptr)
+    {
+        if (ptr == IntPtr.Zero) return """{"ok":false,"error":"Rust 内核返回空指针"}""";
+        try
+        {
+            return Marshal.PtrToStringUTF8(ptr) ?? """{"ok":false,"error":"UTF-8 解码失败"}""";
+        }
+        finally
+        {
+            free_string(ptr);
+        }
+    }
+
+    private static ApiEnvelope<T> Parse<T>(string json)
+    {
+        return JsonSerializer.Deserialize<ApiEnvelope<T>>(json)
+               ?? new ApiEnvelope<T>(false, default, "无法解析内核返回数据");
+    }
+
+    public static ApiEnvelope<GameInfoDto> DetectGame(string dir) =>
+        Parse<GameInfoDto>(ConsumeRustString(detect_game(dir)));
+
+    public static ApiEnvelope<PluginUpdateDto> CheckPluginUpdates() =>
+        Parse<PluginUpdateDto>(ConsumeRustString(check_updates()));
+
+    public static ApiEnvelope<string> InstallAndConfigure(InstallRequest config) =>
+        Parse<string>(ConsumeRustString(install_and_configure(JsonSerializer.Serialize(config))));
+
+    public static ApiEnvelope<string> Uninstall(UninstallRequest config) =>
+        Parse<string>(ConsumeRustString(uninstall_l10n(JsonSerializer.Serialize(config))));
+
+    public static ApiEnvelope<AppUpdateDto> CheckAppUpdate(string owner, string repo, string currentVersion) =>
+        Parse<AppUpdateDto>(ConsumeRustString(check_app_update(owner, repo, currentVersion)));
+
+    public static ApiEnvelope<string> DownloadAppUpdate(string downloadUrl, string mirrorPrefix, string targetZipPath) =>
+        Parse<string>(ConsumeRustString(download_app_update(downloadUrl, mirrorPrefix, targetZipPath)));
+}

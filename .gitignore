@@ -1,0 +1,13 @@
+# Rust
+core-rs/target/
+
+# .NET / WinUI 3
+app-winui3/bin/
+app-winui3/obj/
+*.user
+*.suo
+.vs/
+
+# Build outputs
+dist/
+*.zip
