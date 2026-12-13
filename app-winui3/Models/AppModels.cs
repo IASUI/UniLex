@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 namespace UniLex;
 
 internal sealed class UserSettings
@@ -32,6 +35,7 @@ internal sealed class UserSettings
     public string BaiduAppId { get; set; } = "";
     public string BaiduAppSecret { get; set; } = "";
     public string GoogleApiKey { get; set; } = "";
+    public Dictionary<string, string> ExtraIniDefaults { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class ManagedGameRecord
@@ -44,4 +48,5 @@ internal sealed class ManagedGameRecord
     public string Loader { get; set; } = "";
     public bool HasXUnity { get; set; }
     public string LastUpdated { get; set; } = "";
+    public List<string> OverriddenKeys { get; set; } = [];
 }

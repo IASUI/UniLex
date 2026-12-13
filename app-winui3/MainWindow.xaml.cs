@@ -59,6 +59,7 @@ public sealed partial class MainWindow : Window
     private AppUpdateDto? _pendingAppUpdate;
     private List<IniEntryDto> _loadedIniEntries = [];
     private readonly Dictionary<string, IniEntryDto> _modifiedExtraIni = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IniEntryDto> _modifiedGlobalExtraIni = new(StringComparer.OrdinalIgnoreCase);
     private bool _editingGlobalScope = true;
     private int _activeConfigTab = 0;
     private bool _isBusy;
@@ -109,6 +110,8 @@ public sealed partial class MainWindow : Window
         ConfigureWindowChrome();
         ApplyThemeFromSettings();
         ApplyConfigScopeVisuals();
+        UpdateConfigPageHeader();
+        RenderAllIniEntries("");
         UpdateAdvancedSummary();
         _isInitializing = false;
 
@@ -739,7 +742,10 @@ public sealed partial class MainWindow : Window
                 _lastGameIni = cfgRes.Data;
                 _modifiedExtraIni.Clear();
                 _loadedIniEntries = cfgRes.Data.AllEntries ?? [];
-                ApplyGameIniToConfigControls(cfgRes.Data);
+                if (!_editingGlobalScope)
+                {
+                    ApplyGameIniToConfigControls(cfgRes.Data);
+                }
                 UpdateConfigPageHeader();
                 RenderAllIniEntries(IniSearchBox?.Text ?? "");
             }
@@ -774,6 +780,7 @@ public sealed partial class MainWindow : Window
         ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: false);
         ApplyConfigScopeVisuals();
         UpdateConfigPageHeader();
+        RenderAllIniEntries(IniSearchBox?.Text ?? "");
     }
 
     private void ApplyConfigScopeVisuals()
@@ -793,20 +800,20 @@ public sealed partial class MainWindow : Window
         if (hasGame)
         {
             var name = Path.GetFileName(_lastGameInfo!.GameDir.TrimEnd('\\', '/'));
-            ScopeGameBtnText.Text = $"当前游戏 · {name}";
+            var ovCount = GetGameRecord(_lastGameInfo.GameDir)?.OverriddenKeys?.Count ?? 0;
+            ScopeGameBtnText.Text = ovCount > 0
+                ? $"当前游戏 · {name}（已覆盖 {ovCount} 项）"
+                : $"当前游戏 · {name}（跟随全局）";
         }
         else
         {
             ScopeGameBtnText.Text = "当前游戏独立配置（未选游戏）";
         }
 
+        // 全部 INI（专家）标签在全局默认与单游戏模式下均常驻可见
         if (CfgTabExpertBtn is not null)
         {
-            CfgTabExpertBtn.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
-            if (_editingGlobalScope && _activeConfigTab == 3)
-            {
-                SelectConfigTab(0);
-            }
+            CfgTabExpertBtn.Visibility = Visibility.Visible;
         }
         if (ApplyGlobalToGameBtn is not null)
             ApplyGlobalToGameBtn.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
@@ -817,8 +824,8 @@ public sealed partial class MainWindow : Window
 
         ConfigSaveBtnText.Text = _editingGlobalScope ? "保存为全局默认" : "保存到当前游戏";
         ConfigFooterStatusText.Text = _editingGlobalScope
-            ? "当前编辑：全局默认模板（保存在 .\\data\\settings.json，新游戏首次部署自动套用）"
-            : "当前编辑：单游戏独立配置（只写入该游戏 Config.ini，不改动全局默认，游戏内 ALT+R 生效）";
+            ? "当前编辑：全局默认模板（保存后将自动同步更新所有跟随全局的游戏 Config.ini）"
+            : "当前编辑：单游戏独立配置（仅改动项标记为单游戏覆盖，其余项随全局自动同步）";
     }
 
     private void CfgTabCommon_Click(object sender, RoutedEventArgs e) => SelectConfigTab(0);
@@ -847,15 +854,31 @@ public sealed partial class MainWindow : Window
 
     private void ApplyGlobalToGame_Click(object sender, RoutedEventArgs e)
     {
+        _modifiedExtraIni.Clear();
         ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: true);
-        ConfigFooterStatusText.Text = "已将全局默认模板填回当前游戏，点击右侧「保存到当前游戏」写入 INI。";
+        if (_lastGameInfo is not null)
+        {
+            var rec = GetGameRecord(_lastGameInfo.GameDir);
+            if (rec is not null)
+            {
+                rec.OverriddenKeys.Clear();
+                SaveGamesHistory();
+            }
+        }
+        ApplyConfigScopeVisuals();
+        UpdateConfigPageHeader();
+        RenderAllIniEntries(IniSearchBox?.Text ?? "");
+        ConfigFooterStatusText.Text = "已恢复全部参数跟随全局默认，点击右侧「保存到当前游戏」写入 INI。";
     }
 
-    private void SaveAsGlobal_Click(object sender, RoutedEventArgs e)
+    private async void SaveAsGlobal_Click(object sender, RoutedEventArgs e)
     {
         SaveControlsIntoGlobalDefaults();
-        ConfigFooterStatusText.Text = $"[{DateTime.Now:HH:mm:ss}] 已将当前参数存为全局默认模板（.\\data\\settings.json）。";
-        AppendLog("已更新全局默认参数模板。");
+        var synced = await SyncGlobalDefaultsToManagedGamesAsync();
+        ConfigFooterStatusText.Text = synced > 0
+            ? $"[{DateTime.Now:HH:mm:ss}] 全局默认已保存，已自动同步更新 {synced} 款跟随全局的游戏！"
+            : $"[{DateTime.Now:HH:mm:ss}] 已将当前参数存为全局默认模板（.\\data\\settings.json）。";
+        AppendLog($"已更新全局默认参数模板（自动同步 {synced} 款游戏）。");
     }
 
     private async void ConfigPageSave_Click(object sender, RoutedEventArgs e)
@@ -863,8 +886,13 @@ public sealed partial class MainWindow : Window
         if (_editingGlobalScope)
         {
             SaveControlsIntoGlobalDefaults();
-            ConfigFooterStatusText.Text = $"[{DateTime.Now:HH:mm:ss}] 全局默认模板已保存，新游戏首次部署将自动套用！";
-            AppendLog("已保存全局默认参数模板。");
+            var synced = await SyncGlobalDefaultsToManagedGamesAsync();
+            ConfigFooterStatusText.Text = synced > 0
+                ? $"[{DateTime.Now:HH:mm:ss}] 全局默认已保存，已自动同步更新 {synced} 款跟随全局的游戏 Config.ini！"
+                : $"[{DateTime.Now:HH:mm:ss}] 全局默认模板已保存，新游戏首次部署将自动套用！";
+            AppendLog($"已保存全局默认参数模板（自动同步 {synced} 款游戏）。");
+            UpdateConfigPageHeader();
+            RenderAllIniEntries(IniSearchBox?.Text ?? "");
         }
         else
         {
@@ -889,19 +917,29 @@ public sealed partial class MainWindow : Window
         if (ConfigPageGameSubtitle is null || AllIniCountText is null) return;
         if (_editingGlobalScope)
         {
-            ConfigPageGameSubtitle.Text = "全局默认模板 · 保存于程序目录 .\\data\\settings.json，新游戏首次部署时自动套用（悬停或点击 ⓘ 查看说明）";
+            var tplCount = XUnityIniMetadata.GetGlobalTemplateEntries().Count;
+            var customCount = _settings.ExtraIniDefaults?.Count ?? 0;
+            ConfigPageGameSubtitle.Text = customCount > 0
+                ? $"全局默认模板 · 已自定义 {customCount} 项专家 INI；保存时自动同步所有跟随全局的游戏"
+                : "全局默认模板 · 保存于 .\\data\\settings.json，修改保存时自动同步所有跟随全局的游戏";
+            AllIniCountText.Text = $"({tplCount} 项)";
             return;
         }
 
+        var ovCount = _lastGameInfo is not null ? (GetGameRecord(_lastGameInfo.GameDir)?.OverriddenKeys?.Count ?? 0) : 0;
+        var inheritHint = ovCount == 0
+            ? "全部跟随全局（改全局自动同步）"
+            : $"已独立覆盖 {ovCount} 项，其余跟随全局";
+
         if (_lastGameInfo is not null && !string.IsNullOrEmpty(_lastGameInfo.ConfigPath))
         {
-            ConfigPageGameSubtitle.Text = $"单游戏独立覆盖 · {_lastGameInfo.ConfigPath}（悬停或点击 ⓘ 查看说明）";
+            ConfigPageGameSubtitle.Text = $"单游戏配置 · {inheritHint} · {_lastGameInfo.ConfigPath}";
             AllIniCountText.Text = _loadedIniEntries.Count > 0 ? $"({_loadedIniEntries.Count} 项)" : "";
         }
         else if (_lastGameInfo is not null)
         {
-            ConfigPageGameSubtitle.Text = "该游戏尚未部署汉化，参数将在一键部署时写入游戏目录（悬停或点击 ⓘ 查看说明）";
-            AllIniCountText.Text = "(部署后可用)";
+            ConfigPageGameSubtitle.Text = $"该游戏尚未部署汉化 · {inheritHint}";
+            AllIniCountText.Text = $"({XUnityIniMetadata.GetGlobalTemplateEntries().Count} 项)";
         }
     }
 
@@ -933,15 +971,24 @@ public sealed partial class MainWindow : Window
         if (AllIniEntriesPanel is null || IniFilterHintText is null) return;
         AllIniEntriesPanel.Children.Clear();
 
-        if (_loadedIniEntries.Count == 0)
+        var isGlobal = _editingGlobalScope;
+        List<IniEntryDto> sourceEntries;
+        if (isGlobal || _loadedIniEntries.Count == 0)
         {
-            IniFilterHintText.Text = "请先在「汉化工作台」选择已部署汉化的游戏，系统将解析其完整 Config.ini。";
-            return;
+            sourceEntries = XUnityIniMetadata.GetGlobalTemplateEntries();
         }
+        else
+        {
+            sourceEntries = _loadedIniEntries;
+        }
+
+        var gameOverrides = (!isGlobal && _lastGameInfo is not null)
+            ? new HashSet<string>(GetGameRecord(_lastGameInfo.GameDir)?.OverriddenKeys ?? [], StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var q = filter.Trim();
         var matched = new List<(IniEntryDto Entry, string Desc)>();
-        foreach (var entry in _loadedIniEntries)
+        foreach (var entry in sourceEntries)
         {
             var desc = XUnityIniMetadata.GetDescription(entry.Section, entry.Key);
             if (string.IsNullOrEmpty(q)
@@ -955,14 +1002,30 @@ public sealed partial class MainWindow : Window
         }
 
         const int maxVisible = 160;
+        var modeDesc = isGlobal
+            ? "全局专家 INI（保存后自动同步所有跟随全局的游戏）"
+            : "单游戏完整 Config.ini（已覆盖项保留独立值，其余项跟随全局自动同步）";
         IniFilterHintText.Text = string.IsNullOrEmpty(q)
-            ? $"共 {_loadedIniEntries.Count} 项（悬停或点击 ⓘ 查看中文说明；改动将无损写回 Config.ini）"
-            : $"匹配到 {matched.Count} / {_loadedIniEntries.Count} 项" + (matched.Count > maxVisible ? $"（显示前 {maxVisible} 项）" : "");
+            ? $"共 {sourceEntries.Count} 项 · {modeDesc}"
+            : $"匹配到 {matched.Count} / {sourceEntries.Count} 项" + (matched.Count > maxVisible ? $"（显示前 {maxVisible} 项）" : "");
 
         foreach (var (entry, desc) in matched.Take(maxVisible))
         {
             var compositeKey = $"{entry.Section}|{entry.Key}";
-            var currentVal = _modifiedExtraIni.TryGetValue(compositeKey, out var edited) ? edited.Value : entry.Value;
+            string currentVal;
+            if (isGlobal)
+            {
+                if (_modifiedGlobalExtraIni.TryGetValue(compositeKey, out var gEdited))
+                    currentVal = gEdited.Value;
+                else if (_settings.ExtraIniDefaults is not null && _settings.ExtraIniDefaults.TryGetValue(compositeKey, out var gSaved))
+                    currentVal = gSaved;
+                else
+                    currentVal = entry.Value;
+            }
+            else
+            {
+                currentVal = _modifiedExtraIni.TryGetValue(compositeKey, out var edited) ? edited.Value : entry.Value;
+            }
 
             var rowBorder = new Border
             {
@@ -985,6 +1048,22 @@ public sealed partial class MainWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
+
+            if (isGlobal)
+            {
+                if (_modifiedGlobalExtraIni.ContainsKey(compositeKey)
+                    || (_settings.ExtraIniDefaults is not null && _settings.ExtraIniDefaults.ContainsKey(compositeKey)))
+                {
+                    head.Children.Add(MakePill("全局已设", Color.FromArgb(36, 16, 185, 129), Color.FromArgb(255, 52, 211, 153)));
+                }
+            }
+            else if (_lastGameInfo is not null)
+            {
+                bool isOv = _modifiedExtraIni.ContainsKey(compositeKey) || gameOverrides.Contains(compositeKey);
+                head.Children.Add(isOv
+                    ? MakePill("单游戏覆盖", Color.FromArgb(36, 245, 158, 11), Color.FromArgb(255, 251, 191, 36))
+                    : MakePill("跟随全局", Color.FromArgb(28, 6, 182, 212), Color.FromArgb(255, 34, 211, 238)));
+            }
 
             var infoBtn = new Button
             {
@@ -1019,10 +1098,20 @@ public sealed partial class MainWindow : Window
                 };
                 var secCap = entry.Section;
                 var keyCap = entry.Key;
+                var globalCap = isGlobal;
                 sw.Toggled += (_, _) =>
                 {
-                    _modifiedExtraIni[$"{secCap}|{keyCap}"] = new IniEntryDto(secCap, keyCap, sw.IsOn ? "True" : "False");
-                    ConfigFooterStatusText.Text = $"已修改 [{secCap}] {keyCap}，点击「保存到当前游戏」生效。";
+                    var dto = new IniEntryDto(secCap, keyCap, sw.IsOn ? "True" : "False");
+                    if (globalCap)
+                    {
+                        _modifiedGlobalExtraIni[$"{secCap}|{keyCap}"] = dto;
+                        ConfigFooterStatusText.Text = $"已修改全局 [{secCap}] {keyCap}，点击「保存为全局默认」并自动同步游戏。";
+                    }
+                    else
+                    {
+                        _modifiedExtraIni[$"{secCap}|{keyCap}"] = dto;
+                        ConfigFooterStatusText.Text = $"已修改当前游戏 [{secCap}] {keyCap}，点击「保存到当前游戏」生效。";
+                    }
                 };
                 editor = sw;
             }
@@ -1036,10 +1125,20 @@ public sealed partial class MainWindow : Window
                 };
                 var secCap = entry.Section;
                 var keyCap = entry.Key;
+                var globalCap = isGlobal;
                 tb.TextChanged += (_, _) =>
                 {
-                    _modifiedExtraIni[$"{secCap}|{keyCap}"] = new IniEntryDto(secCap, keyCap, tb.Text ?? "");
-                    ConfigFooterStatusText.Text = $"已修改 [{secCap}] {keyCap}，点击「保存到当前游戏」生效。";
+                    var dto = new IniEntryDto(secCap, keyCap, tb.Text ?? "");
+                    if (globalCap)
+                    {
+                        _modifiedGlobalExtraIni[$"{secCap}|{keyCap}"] = dto;
+                        ConfigFooterStatusText.Text = $"已修改全局 [{secCap}] {keyCap}，点击「保存为全局默认」并自动同步游戏。";
+                    }
+                    else
+                    {
+                        _modifiedExtraIni[$"{secCap}|{keyCap}"] = dto;
+                        ConfigFooterStatusText.Text = $"已修改当前游戏 [{secCap}] {keyCap}，点击「保存到当前游戏」生效。";
+                    }
                 };
                 editor = tb;
             }
@@ -1205,8 +1304,152 @@ public sealed partial class MainWindow : Window
             BaiduAppId: CfgBaiduAppIdBox?.Text?.Trim() ?? string.Empty,
             BaiduAppSecret: CfgBaiduSecretBox?.Text?.Trim() ?? string.Empty,
             GoogleApiKey: CfgGoogleKeyBox?.Text?.Trim() ?? string.Empty,
-            ExtraIniEntries: _modifiedExtraIni.Values.ToList()
+            ExtraIniEntries: BuildMergedExtraIniForGame()
         );
+    }
+
+    private List<IniEntryDto> BuildMergedExtraIniForGame()
+    {
+        var merged = new Dictionary<string, IniEntryDto>(StringComparer.OrdinalIgnoreCase);
+        if (_settings.ExtraIniDefaults is not null)
+        {
+            foreach (var kv in _settings.ExtraIniDefaults)
+            {
+                var parts = kv.Key.Split('|', 2);
+                if (parts.Length == 2)
+                {
+                    merged[kv.Key] = new IniEntryDto(parts[0], parts[1], kv.Value);
+                }
+            }
+        }
+        foreach (var kv in _modifiedExtraIni)
+        {
+            merged[kv.Key] = kv.Value;
+        }
+        return merged.Values.ToList();
+    }
+
+    private ManagedGameRecord? GetGameRecord(string dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return null;
+        return _gamesHistory.FirstOrDefault(g => string.Equals(g.GameDir, dir, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private List<string> ComputeOverriddenKeysAgainstGlobal(InstallRequest req)
+    {
+        var ov = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.Equals(req.Endpoint, _settings.Endpoint, StringComparison.OrdinalIgnoreCase)) ov.Add("Service|Endpoint");
+        if (!string.Equals(req.FromLang, _settings.FromLang, StringComparison.OrdinalIgnoreCase)) ov.Add("General|FromLanguage");
+        if (!string.Equals(req.TargetLang, _settings.TargetLang, StringComparison.OrdinalIgnoreCase)) ov.Add("General|Language");
+        if (req.EnableBatching != _settings.EnableBatching) ov.Add("Behaviour|EnableBatching");
+        if (req.IgnoreWhitespaceInDialogue != _settings.IgnoreWhitespaceInDialogue) ov.Add("Behaviour|IgnoreWhitespaceInDialogue");
+        if (req.MaxCharsPerTranslation != _settings.MaxCharsPerTranslation) ov.Add("Behaviour|MaxCharactersPerTranslation");
+        if (req.MinDialogueChars != _settings.MinDialogueChars) ov.Add("Behaviour|MinDialogueChars");
+        if (req.ReloadTranslationsOnFileChange != _settings.ReloadTranslationsOnFileChange) ov.Add("Behaviour|ReloadTranslationsOnFileChange");
+        if (req.ForceUiResizing != _settings.ForceUiResizing) ov.Add("Behaviour|ForceUIResizing");
+        if (req.ForceSplitChars != _settings.ForceSplitChars) ov.Add("Behaviour|ForceSplitTextAfterCharacters");
+        if (!string.Equals(req.LineSpacingScale, _settings.LineSpacingScale, StringComparison.Ordinal)) ov.Add("Behaviour|ResizeUILineSpacingScale");
+        if (!string.Equals(req.OverrideFont, _settings.OverrideFont, StringComparison.Ordinal)) ov.Add("Behaviour|OverrideFont");
+        if (!string.Equals(req.FallbackTmpFont, _settings.FallbackTmpFont, StringComparison.Ordinal)) ov.Add("Behaviour|FallbackFontTextMeshPro");
+        if (req.TextGetterCompat != _settings.TextGetterCompat) ov.Add("Behaviour|TextGetterCompatibilityMode");
+        if (req.EnableUgui != _settings.EnableUgui) ov.Add("TextFrameworks|EnableUGUI");
+        if (req.EnableNgui != _settings.EnableNgui) ov.Add("TextFrameworks|EnableNGUI");
+        if (req.EnableTmp != _settings.EnableTmp) ov.Add("TextFrameworks|EnableTextMeshPro");
+        if (req.EnableImgui != _settings.EnableImgui) ov.Add("TextFrameworks|EnableIMGUI");
+        if (req.EnableTextMesh != _settings.EnableTextMesh) ov.Add("TextFrameworks|EnableTextMesh");
+        if (!string.Equals(req.CustomEndpointUrl, _settings.CustomEndpointUrl, StringComparison.Ordinal)) ov.Add("Custom|Url");
+        if (!string.Equals(req.DeepLAuthKey, _settings.DeepLAuthKey, StringComparison.Ordinal)) ov.Add("DeepL|ApiKey");
+        if (!string.Equals(req.BaiduAppId, _settings.BaiduAppId, StringComparison.Ordinal)) ov.Add("Baidu|BaiduAppId");
+        if (!string.Equals(req.BaiduAppSecret, _settings.BaiduAppSecret, StringComparison.Ordinal)) ov.Add("Baidu|BaiduAppSecret");
+        if (!string.Equals(req.GoogleApiKey, _settings.GoogleApiKey, StringComparison.Ordinal)) ov.Add("GoogleLegitimate|GoogleAPIKey");
+
+        foreach (var kv in _modifiedExtraIni)
+        {
+            var gVal = _settings.ExtraIniDefaults is not null && _settings.ExtraIniDefaults.TryGetValue(kv.Key, out var v) ? v : null;
+            if (!string.Equals(kv.Value.Value, gVal, StringComparison.Ordinal))
+            {
+                ov.Add(kv.Key);
+            }
+        }
+        return ov.ToList();
+    }
+
+    private async Task<int> SyncGlobalDefaultsToManagedGamesAsync()
+    {
+        int syncedCount = 0;
+        var snapshot = _gamesHistory.ToList();
+        var s = _settings;
+
+        await Task.Run(() =>
+        {
+            foreach (var game in snapshot)
+            {
+                if (string.IsNullOrWhiteSpace(game.GameDir) || !Directory.Exists(game.GameDir)) continue;
+                var readRes = NativeCore.ReadGameConfig(game.GameDir);
+                if (!readRes.Ok || readRes.Data is null) continue;
+
+                var gIni = readRes.Data;
+                var ov = new HashSet<string>(game.OverriddenKeys ?? [], StringComparer.OrdinalIgnoreCase);
+
+                var extraEntries = new List<IniEntryDto>();
+                if (s.ExtraIniDefaults is not null)
+                {
+                    foreach (var kv in s.ExtraIniDefaults)
+                    {
+                        if (ov.Contains(kv.Key)) continue;
+                        var parts = kv.Key.Split('|', 2);
+                        if (parts.Length == 2)
+                        {
+                            extraEntries.Add(new IniEntryDto(parts[0], parts[1], kv.Value));
+                        }
+                    }
+                }
+
+                var req = new InstallRequest(
+                    GameDir: game.GameDir,
+                    Endpoint: ov.Contains("Service|Endpoint") ? gIni.Endpoint : s.Endpoint,
+                    FromLang: ov.Contains("General|FromLanguage") ? gIni.FromLang : s.FromLang,
+                    TargetLang: ov.Contains("General|Language") ? gIni.TargetLang : s.TargetLang,
+                    MirrorPrefix: s.MirrorPrefix,
+                    FallbackTmpFont: ov.Contains("Behaviour|FallbackFontTextMeshPro") ? gIni.FallbackTmpFont : s.FallbackTmpFont,
+                    AutoInstallTmpFont: s.AutoInstallTmpFont,
+                    ForceReinstallBepInEx: false,
+                    CacheDir: _cacheDir,
+                    LoaderMode: "auto",
+                    ForceUiResizing: ov.Contains("Behaviour|ForceUIResizing") ? gIni.ForceUiResizing : s.ForceUiResizing,
+                    ForceSplitChars: ov.Contains("Behaviour|ForceSplitTextAfterCharacters") ? gIni.ForceSplitChars : s.ForceSplitChars,
+                    LineSpacingScale: ov.Contains("Behaviour|ResizeUILineSpacingScale") ? gIni.LineSpacingScale : s.LineSpacingScale,
+                    TextGetterCompat: ov.Contains("Behaviour|TextGetterCompatibilityMode") ? gIni.TextGetterCompat : s.TextGetterCompat,
+                    CustomEndpointUrl: ov.Contains("Custom|Url") ? gIni.CustomEndpointUrl : s.CustomEndpointUrl,
+                    EnableBatching: ov.Contains("Behaviour|EnableBatching") ? gIni.EnableBatching : s.EnableBatching,
+                    MaxCharsPerTranslation: ov.Contains("Behaviour|MaxCharactersPerTranslation") ? gIni.MaxCharsPerTranslation : s.MaxCharsPerTranslation,
+                    IgnoreWhitespaceInDialogue: ov.Contains("Behaviour|IgnoreWhitespaceInDialogue") ? gIni.IgnoreWhitespaceInDialogue : s.IgnoreWhitespaceInDialogue,
+                    MinDialogueChars: ov.Contains("Behaviour|MinDialogueChars") ? gIni.MinDialogueChars : s.MinDialogueChars,
+                    ReloadTranslationsOnFileChange: ov.Contains("Behaviour|ReloadTranslationsOnFileChange") ? gIni.ReloadTranslationsOnFileChange : s.ReloadTranslationsOnFileChange,
+                    OverrideFont: ov.Contains("Behaviour|OverrideFont") ? gIni.OverrideFont : s.OverrideFont,
+                    EnableUgui: ov.Contains("TextFrameworks|EnableUGUI") ? gIni.EnableUgui : s.EnableUgui,
+                    EnableNgui: ov.Contains("TextFrameworks|EnableNGUI") ? gIni.EnableNgui : s.EnableNgui,
+                    EnableTmp: ov.Contains("TextFrameworks|EnableTextMeshPro") ? gIni.EnableTmp : s.EnableTmp,
+                    EnableImgui: ov.Contains("TextFrameworks|EnableIMGUI") ? gIni.EnableImgui : s.EnableImgui,
+                    EnableTextMesh: ov.Contains("TextFrameworks|EnableTextMesh") ? gIni.EnableTextMesh : s.EnableTextMesh,
+                    DeepLAuthKey: ov.Contains("DeepL|ApiKey") ? gIni.DeepLAuthKey : s.DeepLAuthKey,
+                    BaiduAppId: ov.Contains("Baidu|BaiduAppId") ? gIni.BaiduAppId : s.BaiduAppId,
+                    BaiduAppSecret: ov.Contains("Baidu|BaiduAppSecret") ? gIni.BaiduAppSecret : s.BaiduAppSecret,
+                    GoogleApiKey: ov.Contains("GoogleLegitimate|GoogleAPIKey") ? gIni.GoogleApiKey : s.GoogleApiKey,
+                    ExtraIniEntries: extraEntries
+                );
+
+                var saveRes = NativeCore.SaveConfigOnly(req);
+                if (saveRes.Ok) syncedCount++;
+            }
+        });
+
+        if (syncedCount > 0 && _lastGameInfo is not null && Directory.Exists(_lastGameInfo.GameDir))
+        {
+            await LoadExistingGameIniAsync(_lastGameInfo.GameDir);
+        }
+
+        return syncedCount;
     }
 
     private async void CheckPluginUpdate_Click(object sender, RoutedEventArgs e)
@@ -1342,7 +1585,14 @@ public sealed partial class MainWindow : Window
             var res = await Task.Run(() => NativeCore.SaveConfigOnly(req));
             if (res.Ok)
             {
+                var rec = GetGameRecord(dir);
+                if (rec is not null)
+                {
+                    rec.OverriddenKeys = ComputeOverriddenKeysAgainstGlobal(req);
+                    SaveGamesHistory();
+                }
                 _modifiedExtraIni.Clear();
+                ApplyConfigScopeVisuals();
                 DetectBar.IsOpen = true;
                 DetectBar.Severity = InfoBarSeverity.Success;
                 DetectBar.Title = "配置已保存";
@@ -1573,6 +1823,7 @@ public sealed partial class MainWindow : Window
         var name = Path.GetFileName(info.GameDir.TrimEnd('\\', '/'));
         if (string.IsNullOrWhiteSpace(name)) name = info.ExeName ?? info.GameDir;
 
+        var existingOverrides = GetGameRecord(info.GameDir)?.OverriddenKeys ?? [];
         _gamesHistory.RemoveAll(g => string.Equals(g.GameDir, info.GameDir, StringComparison.OrdinalIgnoreCase));
         _gamesHistory.Insert(0, new ManagedGameRecord
         {
@@ -1583,7 +1834,8 @@ public sealed partial class MainWindow : Window
             Arch = info.Arch,
             Loader = info.ActiveLoader != "None" ? info.ActiveLoader : info.RecommendedLoader,
             HasXUnity = info.HasXUnity,
-            LastUpdated = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+            LastUpdated = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+            OverriddenKeys = existingOverrides
         });
 
         if (_gamesHistory.Count > 20) _gamesHistory = _gamesHistory.Take(20).ToList();
@@ -1813,6 +2065,12 @@ public sealed partial class MainWindow : Window
         _settings.BaiduAppId = CfgBaiduAppIdBox.Text?.Trim() ?? "";
         _settings.BaiduAppSecret = CfgBaiduSecretBox.Text?.Trim() ?? "";
         _settings.GoogleApiKey = CfgGoogleKeyBox.Text?.Trim() ?? "";
+        _settings.ExtraIniDefaults ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in _modifiedGlobalExtraIni)
+        {
+            _settings.ExtraIniDefaults[kv.Key] = kv.Value.Value;
+        }
+        _modifiedGlobalExtraIni.Clear();
         SaveSettings();
     }
 
@@ -2035,16 +2293,67 @@ public sealed partial class MainWindow : Window
         }
 
         UserStatusStepsPanel.Children.Clear();
-        foreach (var step in steps)
+        foreach (var rawStep in steps)
         {
-            if (string.IsNullOrWhiteSpace(step)) continue;
-            UserStatusStepsPanel.Children.Add(new TextBlock
+            if (string.IsNullOrWhiteSpace(rawStep)) continue;
+            var trimmed = rawStep.Trim();
+
+            string glyph = "\uE946";
+            Color iconColor = Color.FromArgb(255, 148, 163, 184);
+            string displayText = trimmed;
+
+            if (trimmed.StartsWith("✓", StringComparison.Ordinal) || trimmed.StartsWith("✔", StringComparison.Ordinal))
             {
-                Text = step,
+                glyph = "\uE930";
+                iconColor = Color.FromArgb(255, 52, 211, 153);
+                displayText = trimmed.Substring(1).TrimStart();
+            }
+            else if (trimmed.StartsWith("✕", StringComparison.Ordinal) || trimmed.StartsWith("✖", StringComparison.Ordinal) || trimmed.StartsWith("✗", StringComparison.Ordinal))
+            {
+                glyph = "\uEA39";
+                iconColor = Color.FromArgb(255, 248, 113, 113);
+                displayText = trimmed.Substring(1).TrimStart();
+            }
+            else if (trimmed.StartsWith("→", StringComparison.Ordinal))
+            {
+                glyph = "\uE72A";
+                iconColor = Color.FromArgb(255, 96, 165, 250);
+                displayText = trimmed.Substring(1).TrimStart();
+            }
+            else if (trimmed.StartsWith("•", StringComparison.Ordinal))
+            {
+                glyph = "\uE915";
+                iconColor = Color.FromArgb(255, 34, 211, 238);
+                displayText = trimmed.Substring(1).TrimStart();
+            }
+
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var icon = new FontIcon
+            {
+                FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
+                Glyph = glyph,
+                FontSize = 13,
+                Foreground = new SolidColorBrush(iconColor),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+
+            var tb = new TextBlock
+            {
+                Text = displayText,
                 FontSize = 12,
-                Opacity = 0.86,
-                TextWrapping = TextWrapping.Wrap
-            });
+                Opacity = 0.88,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(tb, 1);
+
+            row.Children.Add(icon);
+            row.Children.Add(tb);
+            UserStatusStepsPanel.Children.Add(row);
         }
     }
 
