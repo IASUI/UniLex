@@ -683,7 +683,7 @@ pub fn read_game_config(game_dir: &str) -> Result<GameIniConfig, String> {
     let mut all_entries: Vec<IniEntry> = Vec::new();
     let mut section_orig = String::new();
     let mut section_lower = String::new();
-    for line in raw.lines() {
+    for line in raw.trim_start_matches('\u{feff}').lines() {
         let t = line.trim();
         if t.starts_with('[') && t.ends_with(']') {
             section_orig = t[1..t.len() - 1].trim().to_string();
@@ -1020,7 +1020,7 @@ fn merge_ini_content(existing: &str, entries: &[(&str, &str, String)]) -> String
     let mut current_section = String::new();
     let mut seen_sections: Vec<String> = Vec::new();
 
-    for raw_line in existing.lines() {
+    for raw_line in existing.trim_start_matches('\u{feff}').lines() {
         let trimmed = raw_line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             flush_missing_keys_for_section(&current_section, entries, &mut pending, &mut lines);
