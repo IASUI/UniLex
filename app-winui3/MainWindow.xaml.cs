@@ -35,6 +35,22 @@ internal sealed class UserSettings
     public string LineSpacingScale { get; set; } = "0.85";
     public bool TextGetterCompat { get; set; } = true;
     public string CustomEndpointUrl { get; set; } = "";
+    public bool EnableBatching { get; set; } = true;
+    public uint MaxCharsPerTranslation { get; set; } = 400;
+    public bool IgnoreWhitespaceInDialogue { get; set; } = true;
+    public uint MinDialogueChars { get; set; } = 20;
+    public bool ReloadTranslationsOnFileChange { get; set; } = true;
+    public string OverrideFont { get; set; } = "";
+    public string FallbackTmpFont { get; set; } = "";
+    public bool EnableUgui { get; set; } = true;
+    public bool EnableNgui { get; set; } = true;
+    public bool EnableTmp { get; set; } = true;
+    public bool EnableImgui { get; set; } = true;
+    public bool EnableTextMesh { get; set; } = true;
+    public string DeepLAuthKey { get; set; } = "";
+    public string BaiduAppId { get; set; } = "";
+    public string BaiduAppSecret { get; set; } = "";
+    public string GoogleApiKey { get; set; } = "";
 }
 
 internal sealed class ManagedGameRecord
@@ -72,12 +88,13 @@ public sealed partial class MainWindow : Window
     private UserSettings _settings = new();
     private List<ManagedGameRecord> _gamesHistory = [];
     private GameInfoDto? _lastGameInfo;
+    private GameIniConfigDto? _lastGameIni;
     private AppUpdateDto? _pendingAppUpdate;
     private List<IniEntryDto> _loadedIniEntries = [];
     private readonly Dictionary<string, IniEntryDto> _modifiedExtraIni = new(StringComparer.OrdinalIgnoreCase);
+    private bool _editingGlobalScope = true;
     private bool _isBusy;
     private bool _isInitializing = true;
-    private bool _isSyncingConfig;
 
     public MainWindow()
     {
@@ -96,8 +113,8 @@ public sealed partial class MainWindow : Window
         ConfigureWindowChrome();
 
         LoadLocalState();
-        SyncDeployToConfigControls();
         ApplyThemeFromSettings();
+        ApplyConfigScopeVisuals();
         UpdateAdvancedSummary();
         _isInitializing = false;
 
@@ -313,9 +330,12 @@ public sealed partial class MainWindow : Window
 
         if (tag == "config")
         {
-            SyncDeployToConfigControls();
+            ApplyConfigScopeVisuals();
             UpdateConfigPageHeader();
-            RenderAllIniEntries(IniSearchBox?.Text ?? "");
+            if (!_editingGlobalScope)
+            {
+                RenderAllIniEntries(IniSearchBox?.Text ?? "");
+            }
         }
         else if (tag == "cache")
         {
@@ -327,6 +347,46 @@ public sealed partial class MainWindow : Window
     private void OpenConfigPage_Click(object sender, RoutedEventArgs e)
     {
         MainNav.SelectedItem = NavConfigItem;
+    }
+
+    private void OpenCachePage_Click(object sender, RoutedEventArgs e)
+    {
+        MainNav.SelectedItem = NavCacheItem;
+    }
+
+    private void HelpInfo_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement anchor || anchor.Tag is not string rawTag) return;
+        var parts = rawTag.Split('|', 2);
+        var section = parts.Length > 0 ? parts[0] : "";
+        var key = parts.Length > 1 ? parts[1] : rawTag;
+        var desc = XUnityIniMetadata.GetDescription(section, key);
+
+        var content = new StackPanel { Spacing = 8, MaxWidth = 300 };
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (!string.IsNullOrEmpty(section))
+        {
+            header.Children.Add(MakePill(section, Color.FromArgb(36, 59, 130, 246), Color.FromArgb(255, 96, 165, 250)));
+        }
+        header.Children.Add(new TextBlock
+        {
+            Text = key,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        content.Children.Add(header);
+        content.Children.Add(new TextBlock
+        {
+            Text = desc,
+            FontSize = 12,
+            Opacity = 0.88,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var flyout = new Flyout { Content = content };
+        flyout.ShowAt(anchor);
     }
 
     private void RootGrid_DragOver(object sender, DragEventArgs e)
@@ -480,11 +540,24 @@ public sealed partial class MainWindow : Window
 
                     UpsertGameHistory(info);
 
-                    // 若该游戏已有配置文件，自动回填界面参数方便微调
+                    // 两级配置逻辑：已有 Config.ini 读游戏独立配置；新游戏自动套用全局默认模板
                     if (info.HasConfig)
                     {
+                        _editingGlobalScope = false;
                         await LoadExistingGameIniAsync(info.GameDir);
+                        DeployScopeHintText.Text = "已加载当前游戏独立配置（修改仅影响本游戏，不改动全局默认）";
                     }
+                    else
+                    {
+                        _lastGameIni = null;
+                        _loadedIniEntries = [];
+                        _modifiedExtraIni.Clear();
+                        _editingGlobalScope = false;
+                        ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: true);
+                        DeployScopeHintText.Text = "新游戏：已自动套用全局默认模板，选好语言即可一键部署";
+                    }
+                    ApplyConfigScopeVisuals();
+                    UpdateConfigPageHeader();
                 }
 
                 UpdateQuickButtons(info);
@@ -515,6 +588,85 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ApplySettingsToConfigControls(UserSettings s, bool includeWorkbenchCombos)
+    {
+        _isInitializing = true;
+        try
+        {
+            if (includeWorkbenchCombos)
+            {
+                SelectComboValue(EndpointBox, s.Endpoint);
+                SelectComboValue(FromLangBox, s.FromLang);
+                SelectComboValue(TargetLangBox, s.TargetLang);
+            }
+
+            CfgBatchingToggle.IsOn = s.EnableBatching;
+            CfgIgnoreWhitespaceToggle.IsOn = s.IgnoreWhitespaceInDialogue;
+            CfgMaxCharsBox.Value = s.MaxCharsPerTranslation;
+            CfgMinDialogueBox.Value = s.MinDialogueChars;
+            CfgReloadOnChangeToggle.IsOn = s.ReloadTranslationsOnFileChange;
+            CfgForceWrapToggle.IsOn = s.ForceUiResizing;
+            CfgSplitCharsBox.Value = s.ForceSplitChars;
+            CfgLineSpacingBox.Text = s.LineSpacingScale;
+            CfgOverrideFontBox.Text = s.OverrideFont;
+            CfgTmpFontBox.Text = s.FallbackTmpFont;
+            CfgTextGetterToggle.IsOn = s.TextGetterCompat;
+            CfgImguiToggle.IsOn = s.EnableImgui;
+            CfgUguiToggle.IsOn = s.EnableUgui;
+            CfgTmpToggle.IsOn = s.EnableTmp;
+            CfgNguiToggle.IsOn = s.EnableNgui;
+            CfgTextMeshToggle.IsOn = s.EnableTextMesh;
+            CfgCustomUrlBox.Text = s.CustomEndpointUrl;
+            CfgDeepLKeyBox.Text = s.DeepLAuthKey;
+            CfgBaiduAppIdBox.Text = s.BaiduAppId;
+            CfgBaiduSecretBox.Text = s.BaiduAppSecret;
+            CfgGoogleKeyBox.Text = s.GoogleApiKey;
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
+        UpdateAdvancedSummary();
+    }
+
+    private void ApplyGameIniToConfigControls(GameIniConfigDto c)
+    {
+        _isInitializing = true;
+        try
+        {
+            SelectComboValue(EndpointBox, c.Endpoint);
+            SelectComboValue(FromLangBox, c.FromLang);
+            SelectComboValue(TargetLangBox, c.TargetLang);
+
+            CfgBatchingToggle.IsOn = c.EnableBatching;
+            CfgIgnoreWhitespaceToggle.IsOn = c.IgnoreWhitespaceInDialogue;
+            CfgMaxCharsBox.Value = c.MaxCharsPerTranslation;
+            CfgMinDialogueBox.Value = c.MinDialogueChars;
+            CfgReloadOnChangeToggle.IsOn = c.ReloadTranslationsOnFileChange;
+            CfgForceWrapToggle.IsOn = c.ForceUiResizing;
+            CfgSplitCharsBox.Value = c.ForceSplitChars;
+            CfgLineSpacingBox.Text = c.LineSpacingScale;
+            CfgOverrideFontBox.Text = c.OverrideFont;
+            CfgTmpFontBox.Text = c.FallbackTmpFont;
+            CfgTextGetterToggle.IsOn = c.TextGetterCompat;
+            CfgImguiToggle.IsOn = c.EnableImgui;
+            CfgUguiToggle.IsOn = c.EnableUgui;
+            CfgTmpToggle.IsOn = c.EnableTmp;
+            CfgNguiToggle.IsOn = c.EnableNgui;
+            CfgTextMeshToggle.IsOn = c.EnableTextMesh;
+            CfgCustomUrlBox.Text = c.CustomEndpointUrl;
+            CfgDeepLKeyBox.Text = c.DeepLAuthKey;
+            CfgBaiduAppIdBox.Text = c.BaiduAppId;
+            CfgBaiduSecretBox.Text = c.BaiduAppSecret;
+            CfgGoogleKeyBox.Text = c.GoogleApiKey;
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
+        UpdateAdvancedSummary();
+    }
+
     private async Task LoadExistingGameIniAsync(string dir)
     {
         try
@@ -522,53 +674,110 @@ public sealed partial class MainWindow : Window
             var cfgRes = await Task.Run(() => NativeCore.ReadGameConfig(dir));
             if (cfgRes.Ok && cfgRes.Data is not null)
             {
-                var c = cfgRes.Data;
-                _isInitializing = true;
-                _isSyncingConfig = true;
+                _lastGameIni = cfgRes.Data;
                 _modifiedExtraIni.Clear();
-                _loadedIniEntries = c.AllEntries ?? [];
-
-                SelectComboValue(EndpointBox, c.Endpoint);
-                SelectComboValue(FromLangBox, c.FromLang);
-                SelectComboValue(TargetLangBox, c.TargetLang);
-                FontBox.Text = c.FallbackTmpFont;
-                ForceWrapToggle.IsOn = c.ForceUiResizing;
-                SplitCharsBox.Value = c.ForceSplitChars;
-                LineSpacingBox.Text = c.LineSpacingScale;
-                TextGetterCompatToggle.IsOn = c.TextGetterCompat;
-                CustomUrlBox.Text = c.CustomEndpointUrl;
-
-                // 同步至「XUnity 参数配置」页
-                CfgBatchingToggle.IsOn = c.EnableBatching;
-                CfgIgnoreWhitespaceToggle.IsOn = c.IgnoreWhitespaceInDialogue;
-                CfgMaxCharsBox.Value = c.MaxCharsPerTranslation;
-                CfgMinDialogueBox.Value = c.MinDialogueChars;
-                CfgReloadOnChangeToggle.IsOn = c.ReloadTranslationsOnFileChange;
-                CfgForceWrapToggle.IsOn = c.ForceUiResizing;
-                CfgSplitCharsBox.Value = c.ForceSplitChars;
-                CfgLineSpacingBox.Text = c.LineSpacingScale;
-                CfgOverrideFontBox.Text = c.OverrideFont;
-                CfgTmpFontBox.Text = c.FallbackTmpFont;
-                CfgTextGetterToggle.IsOn = c.TextGetterCompat;
-                CfgImguiToggle.IsOn = c.EnableImgui;
-                CfgUguiToggle.IsOn = c.EnableUgui;
-                CfgTmpToggle.IsOn = c.EnableTmp;
-                CfgNguiToggle.IsOn = c.EnableNgui;
-                CfgTextMeshToggle.IsOn = c.EnableTextMesh;
-                CfgCustomUrlBox.Text = c.CustomEndpointUrl;
-                CfgDeepLKeyBox.Text = c.DeepLAuthKey;
-                CfgBaiduAppIdBox.Text = c.BaiduAppId;
-                CfgBaiduSecretBox.Text = c.BaiduAppSecret;
-                CfgGoogleKeyBox.Text = c.GoogleApiKey;
-
-                _isSyncingConfig = false;
-                _isInitializing = false;
-                UpdateAdvancedSummary();
+                _loadedIniEntries = cfgRes.Data.AllEntries ?? [];
+                ApplyGameIniToConfigControls(cfgRes.Data);
                 UpdateConfigPageHeader();
                 RenderAllIniEntries(IniSearchBox?.Text ?? "");
             }
         }
         catch { }
+    }
+
+    private void ScopeGame_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastGameInfo is null)
+        {
+            ConfigFooterStatusText.Text = "请先在「汉化工作台」选择游戏目录，才能编辑单游戏独立配置。";
+            return;
+        }
+        _editingGlobalScope = false;
+        if (_lastGameIni is not null)
+        {
+            ApplyGameIniToConfigControls(_lastGameIni);
+        }
+        else
+        {
+            ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: false);
+        }
+        ApplyConfigScopeVisuals();
+        UpdateConfigPageHeader();
+        RenderAllIniEntries(IniSearchBox?.Text ?? "");
+    }
+
+    private void ScopeGlobal_Click(object sender, RoutedEventArgs e)
+    {
+        _editingGlobalScope = true;
+        ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: false);
+        ApplyConfigScopeVisuals();
+        UpdateConfigPageHeader();
+    }
+
+    private void ApplyConfigScopeVisuals()
+    {
+        if (ScopeGameBtn is null || ScopeGlobalBtn is null || ConfigSaveBtnText is null) return;
+
+        bool hasGame = _lastGameInfo is not null;
+        if (!hasGame) _editingGlobalScope = true;
+
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        var defaultStyle = (Style)Application.Current.Resources["DefaultButtonStyle"];
+
+        ScopeGameBtn.IsEnabled = hasGame;
+        ScopeGameBtn.Style = !_editingGlobalScope ? accentStyle : defaultStyle;
+        ScopeGlobalBtn.Style = _editingGlobalScope ? accentStyle : defaultStyle;
+
+        if (hasGame)
+        {
+            var name = Path.GetFileName(_lastGameInfo!.GameDir.TrimEnd('\\', '/'));
+            ScopeGameBtnText.Text = $"当前游戏 · {name}";
+        }
+        else
+        {
+            ScopeGameBtnText.Text = "当前游戏独立配置（未选游戏）";
+        }
+
+        if (AllIniExpander is not null)
+            AllIniExpander.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
+        if (ApplyGlobalToGameBtn is not null)
+            ApplyGlobalToGameBtn.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
+        if (SaveAsGlobalBtn is not null)
+            SaveAsGlobalBtn.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
+        if (ReloadIniBtn is not null)
+            ReloadIniBtn.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
+
+        ConfigSaveBtnText.Text = _editingGlobalScope ? "保存为全局默认" : "保存到当前游戏";
+        ConfigFooterStatusText.Text = _editingGlobalScope
+            ? "当前编辑：全局默认模板（保存在 .\\data\\settings.json，新游戏首次部署自动套用）"
+            : "当前编辑：单游戏独立配置（只写入该游戏 Config.ini，不改动全局默认，游戏内 ALT+R 生效）";
+    }
+
+    private void ApplyGlobalToGame_Click(object sender, RoutedEventArgs e)
+    {
+        ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: true);
+        ConfigFooterStatusText.Text = "已将全局默认模板填回当前游戏，点击右侧「保存到当前游戏」写入 INI。";
+    }
+
+    private void SaveAsGlobal_Click(object sender, RoutedEventArgs e)
+    {
+        SaveControlsIntoGlobalDefaults();
+        ConfigFooterStatusText.Text = $"[{DateTime.Now:HH:mm:ss}] 已将当前参数存为全局默认模板（.\\data\\settings.json）。";
+        AppendLog("已更新全局默认参数模板。");
+    }
+
+    private async void ConfigPageSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingGlobalScope)
+        {
+            SaveControlsIntoGlobalDefaults();
+            ConfigFooterStatusText.Text = $"[{DateTime.Now:HH:mm:ss}] 全局默认模板已保存，新游戏首次部署将自动套用！";
+            AppendLog("已保存全局默认参数模板。");
+        }
+        else
+        {
+            await SaveToCurrentGameIniAsync();
+        }
     }
 
     private async void ReloadIni_Click(object sender, RoutedEventArgs e)
@@ -580,100 +789,46 @@ public sealed partial class MainWindow : Window
             return;
         }
         await LoadExistingGameIniAsync(dir);
-        ConfigFooterStatusText.Text = $"已重新读取配置（共 {_loadedIniEntries.Count} 项键值）。";
+        ConfigFooterStatusText.Text = $"已重新读取该游戏 Config.ini（共 {_loadedIniEntries.Count} 项键值）。";
     }
 
     private void UpdateConfigPageHeader()
     {
         if (ConfigPageGameSubtitle is null || AllIniCountText is null) return;
+        if (_editingGlobalScope)
+        {
+            ConfigPageGameSubtitle.Text = "全局默认模板 · 保存于程序目录 .\\data\\settings.json，新游戏首次部署时自动套用（悬停或点击 ⓘ 查看说明）";
+            return;
+        }
+
         if (_lastGameInfo is not null && !string.IsNullOrEmpty(_lastGameInfo.ConfigPath))
         {
-            var name = Path.GetFileName(_lastGameInfo.GameDir.TrimEnd('\\', '/'));
-            ConfigPageGameSubtitle.Text = $"当前游戏：{name}  ·  {_lastGameInfo.ConfigPath}";
-            AllIniCountText.Text = _loadedIniEntries.Count > 0
-                ? $"已读取当前游戏全部 {_loadedIniEntries.Count} 项底层配置（平时无需展开，支持搜索与逐项中文说明）"
-                : "平时无需展开；点「重读 INI」可加载当前游戏全部底层参数";
+            ConfigPageGameSubtitle.Text = $"单游戏独立覆盖 · {_lastGameInfo.ConfigPath}（悬停或点击 ⓘ 查看说明）";
+            AllIniCountText.Text = _loadedIniEntries.Count > 0 ? $"({_loadedIniEntries.Count} 项)" : "";
         }
         else if (_lastGameInfo is not null)
         {
-            var name = Path.GetFileName(_lastGameInfo.GameDir.TrimEnd('\\', '/'));
-            ConfigPageGameSubtitle.Text = $"当前游戏：{name}（尚未生成 Config.ini，以下设置将在一键部署时写入）";
-            AllIniCountText.Text = "该游戏尚未部署汉化，部署后将在此展示全部 100+ 项 Config.ini 键值";
-        }
-        else
-        {
-            ConfigPageGameSubtitle.Text = "默认仅展示常用参数，每项均附中文说明；未选择游戏时以下调整将作为默认参数";
-            AllIniCountText.Text = "请先在「汉化工作台」选择已部署汉化的游戏，即可按关键字搜索编辑全部 100+ 项键值";
+            ConfigPageGameSubtitle.Text = "该游戏尚未部署汉化，参数将在一键部署时写入游戏目录（悬停或点击 ⓘ 查看说明）";
+            AllIniCountText.Text = "(部署后可用)";
         }
     }
 
-    private void SyncDeployToConfigControls()
+    private void CfgVisualControl_Changed(object sender, RoutedEventArgs e)
     {
-        if (_isSyncingConfig || CfgForceWrapToggle is null) return;
-        _isSyncingConfig = true;
-        try
-        {
-            CfgForceWrapToggle.IsOn = ForceWrapToggle.IsOn;
-            CfgSplitCharsBox.Value = SplitCharsBox.Value;
-            CfgLineSpacingBox.Text = LineSpacingBox.Text;
-            CfgTextGetterToggle.IsOn = TextGetterCompatToggle.IsOn;
-            CfgTmpFontBox.Text = FontBox.Text;
-            CfgCustomUrlBox.Text = CustomUrlBox.Text;
-        }
-        finally
-        {
-            _isSyncingConfig = false;
-        }
-    }
-
-    private void CfgMirrorToggle_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_isSyncingConfig || _isInitializing) return;
-        _isSyncingConfig = true;
-        try
-        {
-            ForceWrapToggle.IsOn = CfgForceWrapToggle.IsOn;
-            TextGetterCompatToggle.IsOn = CfgTextGetterToggle.IsOn;
-        }
-        finally
-        {
-            _isSyncingConfig = false;
-        }
+        if (_isInitializing) return;
         UpdateAdvancedSummary();
     }
 
     private void CfgSplitCharsBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
-        if (_isSyncingConfig || _isInitializing) return;
-        _isSyncingConfig = true;
-        try { SplitCharsBox.Value = CfgSplitCharsBox.Value; }
-        finally { _isSyncingConfig = false; }
+        if (_isInitializing) return;
         UpdateAdvancedSummary();
     }
 
     private void CfgLineSpacingBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_isSyncingConfig || _isInitializing) return;
-        _isSyncingConfig = true;
-        try { LineSpacingBox.Text = CfgLineSpacingBox.Text; }
-        finally { _isSyncingConfig = false; }
+        if (_isInitializing) return;
         UpdateAdvancedSummary();
-    }
-
-    private void CfgTmpFontBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_isSyncingConfig || _isInitializing) return;
-        _isSyncingConfig = true;
-        try { FontBox.Text = CfgTmpFontBox.Text; }
-        finally { _isSyncingConfig = false; }
-    }
-
-    private void CfgCustomUrlBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_isSyncingConfig || _isInitializing) return;
-        _isSyncingConfig = true;
-        try { CustomUrlBox.Text = CfgCustomUrlBox.Text; }
-        finally { _isSyncingConfig = false; }
     }
 
     private void IniSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -688,7 +843,7 @@ public sealed partial class MainWindow : Window
 
         if (_loadedIniEntries.Count == 0)
         {
-            IniFilterHintText.Text = "请先在「汉化工作台」选择已部署汉化的游戏（或点击右上角「重读 INI」），系统将解析并列出全部键值。";
+            IniFilterHintText.Text = "请先在「汉化工作台」选择已部署汉化的游戏，系统将解析其完整 Config.ini。";
             return;
         }
 
@@ -709,8 +864,8 @@ public sealed partial class MainWindow : Window
 
         const int maxVisible = 160;
         IniFilterHintText.Text = string.IsNullOrEmpty(q)
-            ? $"共 {_loadedIniEntries.Count} 项配置（可直接输入关键词快速定位；任何修改将随「保存配置到游戏」无损写入）。"
-            : $"匹配到 {matched.Count} / {_loadedIniEntries.Count} 项配置" + (matched.Count > maxVisible ? $"（仅展示前 {maxVisible} 项）" : "");
+            ? $"共 {_loadedIniEntries.Count} 项（悬停或点击 ⓘ 查看中文说明；改动将无损写回 Config.ini）"
+            : $"匹配到 {matched.Count} / {_loadedIniEntries.Count} 项" + (matched.Count > maxVisible ? $"（显示前 {maxVisible} 项）" : "");
 
         foreach (var (entry, desc) in matched.Take(maxVisible))
         {
@@ -721,31 +876,42 @@ public sealed partial class MainWindow : Window
             {
                 Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(12, 9, 12, 9)
+                Padding = new Thickness(10, 6, 10, 6)
             };
 
-            var grid = new Grid { ColumnSpacing = 12 };
+            var grid = new Grid { ColumnSpacing = 10 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
 
-            var left = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             head.Children.Add(MakePill(entry.Section, Color.FromArgb(32, 59, 130, 246), Color.FromArgb(255, 96, 165, 250)));
             head.Children.Add(new TextBlock
             {
                 Text = entry.Key,
                 FontSize = 12,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
             });
-            left.Children.Add(head);
-            left.Children.Add(new TextBlock
+
+            var infoBtn = new Button
             {
-                Text = desc,
-                FontSize = 11,
-                Opacity = 0.68,
-                TextWrapping = TextWrapping.Wrap
-            });
+                Tag = $"{entry.Section}|{entry.Key}",
+                Padding = new Thickness(4, 2, 4, 2),
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Content = new FontIcon
+                {
+                    FontFamily = (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"],
+                    Glyph = "\uE946",
+                    FontSize = 12,
+                    Opacity = 0.62
+                }
+            };
+            ToolTipService.SetToolTip(infoBtn, desc);
+            infoBtn.Click += HelpInfo_Click;
+            head.Children.Add(infoBtn);
 
             FrameworkElement editor;
             if (currentVal.Equals("True", StringComparison.OrdinalIgnoreCase) || currentVal.Equals("False", StringComparison.OrdinalIgnoreCase))
@@ -764,7 +930,7 @@ public sealed partial class MainWindow : Window
                 sw.Toggled += (_, _) =>
                 {
                     _modifiedExtraIni[$"{secCap}|{keyCap}"] = new IniEntryDto(secCap, keyCap, sw.IsOn ? "True" : "False");
-                    ConfigFooterStatusText.Text = $"已修改 [{secCap}] {keyCap}，点击右侧「保存配置到游戏」生效。";
+                    ConfigFooterStatusText.Text = $"已修改 [{secCap}] {keyCap}，点击「保存到当前游戏」生效。";
                 };
                 editor = sw;
             }
@@ -781,13 +947,13 @@ public sealed partial class MainWindow : Window
                 tb.TextChanged += (_, _) =>
                 {
                     _modifiedExtraIni[$"{secCap}|{keyCap}"] = new IniEntryDto(secCap, keyCap, tb.Text ?? "");
-                    ConfigFooterStatusText.Text = $"已修改 [{secCap}] {keyCap}，点击右侧「保存配置到游戏」生效。";
+                    ConfigFooterStatusText.Text = $"已修改 [{secCap}] {keyCap}，点击「保存到当前游戏」生效。";
                 };
                 editor = tb;
             }
 
             Grid.SetColumn(editor, 1);
-            grid.Children.Add(left);
+            grid.Children.Add(head);
             grid.Children.Add(editor);
             rowBorder.Child = grid;
             AllIniEntriesPanel.Children.Add(rowBorder);
@@ -832,30 +998,29 @@ public sealed partial class MainWindow : Window
     // ==================== 排版预设与摘要 ====================
     private void PresetSmartDefault_Click(object sender, RoutedEventArgs e)
     {
-        _isSyncingConfig = true;
-        ForceWrapToggle.IsOn = true;
-        SplitCharsBox.Value = 28;
-        LineSpacingBox.Text = "0.85";
-        TextGetterCompatToggle.IsOn = true;
+        _isInitializing = true;
+        CfgForceWrapToggle.IsOn = true;
+        CfgSplitCharsBox.Value = 28;
+        CfgLineSpacingBox.Text = "0.85";
+        CfgTextGetterToggle.IsOn = true;
         CfgBatchingToggle.IsOn = true;
         CfgIgnoreWhitespaceToggle.IsOn = true;
         CfgMaxCharsBox.Value = 400;
         CfgMinDialogueBox.Value = 20;
         CfgReloadOnChangeToggle.IsOn = true;
         CfgImguiToggle.IsOn = true;
-        _isSyncingConfig = false;
-        SyncDeployToConfigControls();
+        _isInitializing = false;
         UpdateAdvancedSummary();
-        ConfigFooterStatusText.Text = "已套用「省心默认」预设，点击「保存配置到游戏」即可生效。";
+        ConfigFooterStatusText.Text = "已套用「省心默认」预设，点保存即可生效。";
     }
 
     private void PresetVisualNovel_Click(object sender, RoutedEventArgs e)
     {
-        _isSyncingConfig = true;
-        ForceWrapToggle.IsOn = true;
-        SplitCharsBox.Value = 26;
-        LineSpacingBox.Text = "0.82";
-        TextGetterCompatToggle.IsOn = true;
+        _isInitializing = true;
+        CfgForceWrapToggle.IsOn = true;
+        CfgSplitCharsBox.Value = 26;
+        CfgLineSpacingBox.Text = "0.82";
+        CfgTextGetterToggle.IsOn = true;
         CfgBatchingToggle.IsOn = true;
         CfgIgnoreWhitespaceToggle.IsOn = true;
         CfgMaxCharsBox.Value = 500;
@@ -863,66 +1028,43 @@ public sealed partial class MainWindow : Window
         CfgReloadOnChangeToggle.IsOn = true;
         CfgImguiToggle.IsOn = true;
         SelectComboValue(FromLangBox, "ja");
-        _isSyncingConfig = false;
-        SyncDeployToConfigControls();
+        _isInitializing = false;
         UpdateAdvancedSummary();
-        ConfigFooterStatusText.Text = "已套用「Galgame / 视觉小说」预设（长句上限 500、26字断行），点击「保存配置到游戏」生效。";
+        ConfigFooterStatusText.Text = "已套用「Galgame / 视觉小说」预设（上限 500 字、26 字断行），点保存生效。";
     }
 
     private void PresetAction3D_Click(object sender, RoutedEventArgs e)
     {
-        _isSyncingConfig = true;
-        ForceWrapToggle.IsOn = true;
-        SplitCharsBox.Value = 0;
-        LineSpacingBox.Text = "";
-        TextGetterCompatToggle.IsOn = false;
+        _isInitializing = true;
+        CfgForceWrapToggle.IsOn = true;
+        CfgSplitCharsBox.Value = 0;
+        CfgLineSpacingBox.Text = "";
+        CfgTextGetterToggle.IsOn = false;
         CfgBatchingToggle.IsOn = true;
         CfgIgnoreWhitespaceToggle.IsOn = true;
         CfgMaxCharsBox.Value = 300;
         CfgMinDialogueBox.Value = 20;
         CfgReloadOnChangeToggle.IsOn = true;
         CfgImguiToggle.IsOn = false;
-        _isSyncingConfig = false;
-        SyncDeployToConfigControls();
+        _isInitializing = false;
         UpdateAdvancedSummary();
-        ConfigFooterStatusText.Text = "已套用「3D / RPG 通用」预设，点击「保存配置到游戏」生效。";
-    }
-
-    private void AdvancedSetting_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_isSyncingConfig || _isInitializing) return;
-        SyncDeployToConfigControls();
-        UpdateAdvancedSummary();
-    }
-
-    private void SplitCharsBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
-    {
-        if (_isSyncingConfig || _isInitializing) return;
-        SyncDeployToConfigControls();
-        UpdateAdvancedSummary();
-    }
-
-    private void LineSpacingBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_isSyncingConfig || _isInitializing) return;
-        SyncDeployToConfigControls();
-        UpdateAdvancedSummary();
+        ConfigFooterStatusText.Text = "已套用「3D / RPG 通用」预设，点保存生效。";
     }
 
     private void UpdateAdvancedSummary()
     {
-        if (AdvancedSummaryText is null || ForceWrapToggle is null || SplitCharsBox is null || LineSpacingBox is null || TextGetterCompatToggle is null) return;
+        if (AdvancedSummaryText is null || CfgForceWrapToggle is null || CfgSplitCharsBox is null || CfgLineSpacingBox is null || CfgBatchingToggle is null) return;
         uint split = GetSplitCharsValue();
-        var wrapPart = ForceWrapToggle.IsOn ? "自动换行" : "不强制换行";
+        var wrapPart = CfgForceWrapToggle.IsOn ? "自动换行" : "原样换行";
         var splitPart = split > 0 ? $"{split}字断行" : "不断行";
-        var linePart = string.IsNullOrWhiteSpace(LineSpacingBox.Text) ? "原行距" : $"行距 {LineSpacingBox.Text.Trim()}";
-        var compatPart = TextGetterCompatToggle.IsOn ? "增强捕获" : "标准捕获";
-        AdvancedSummaryText.Text = $"{wrapPart} · {splitPart} · {linePart} · {compatPart}";
+        var linePart = string.IsNullOrWhiteSpace(CfgLineSpacingBox.Text) ? "原行距" : $"行距 {CfgLineSpacingBox.Text.Trim()}";
+        var batchPart = CfgBatchingToggle.IsOn ? "批量加速" : "逐条翻译";
+        AdvancedSummaryText.Text = $"{wrapPart} · {splitPart} · {linePart} · {batchPart}";
     }
 
     private uint GetSplitCharsValue()
     {
-        return double.IsNaN(SplitCharsBox.Value) ? 0u : (uint)Math.Max(0, Math.Round(SplitCharsBox.Value));
+        return GetNumberBoxUint(CfgSplitCharsBox, 28);
     }
 
     private static uint GetNumberBoxUint(NumberBox box, uint fallback)
@@ -946,15 +1088,15 @@ public sealed partial class MainWindow : Window
             FromLang: FromLangBox.SelectedItem?.ToString() ?? "ja",
             TargetLang: TargetLangBox.SelectedItem?.ToString() ?? "zh-CN",
             MirrorPrefix: MirrorBox.Text?.Trim() ?? string.Empty,
-            FallbackTmpFont: FontBox.Text?.Trim() ?? string.Empty,
+            FallbackTmpFont: CfgTmpFontBox?.Text?.Trim() ?? string.Empty,
             ForceReinstallBepInEx: ForceReinstallCheck.IsChecked == true,
             CacheDir: _cacheDir,
             LoaderMode: loaderMode,
-            ForceUiResizing: ForceWrapToggle.IsOn,
+            ForceUiResizing: CfgForceWrapToggle?.IsOn ?? true,
             ForceSplitChars: GetSplitCharsValue(),
-            LineSpacingScale: LineSpacingBox.Text?.Trim() ?? string.Empty,
-            TextGetterCompat: TextGetterCompatToggle.IsOn,
-            CustomEndpointUrl: CustomUrlBox.Text?.Trim() ?? string.Empty,
+            LineSpacingScale: CfgLineSpacingBox?.Text?.Trim() ?? string.Empty,
+            TextGetterCompat: CfgTextGetterToggle?.IsOn ?? true,
+            CustomEndpointUrl: CfgCustomUrlBox?.Text?.Trim() ?? string.Empty,
             EnableBatching: CfgBatchingToggle?.IsOn ?? true,
             MaxCharsPerTranslation: GetNumberBoxUint(CfgMaxCharsBox, 400),
             IgnoreWhitespaceInDialogue: CfgIgnoreWhitespaceToggle?.IsOn ?? true,
@@ -1016,7 +1158,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        SaveCurrentPreferences();
+        // 部署单游戏只写入该游戏目录，不污染全局默认模板
         var req = BuildInstallRequest(dir);
 
         SetBusy(true, "正在检查本地缓存并部署汉化框架与配置...");
@@ -1039,14 +1181,20 @@ public sealed partial class MainWindow : Window
 
     private async void SaveConfigOnly_Click(object sender, RoutedEventArgs e)
     {
+        await SaveToCurrentGameIniAsync();
+    }
+
+    private async Task SaveToCurrentGameIniAsync()
+    {
         var dir = GameDirBox.Text.Trim();
         if (string.IsNullOrEmpty(dir))
         {
             AppendLog("请先选择或拖入 Unity 游戏根目录。");
+            ConfigFooterStatusText.Text = "请先在「汉化工作台」选择游戏目录。";
             return;
         }
 
-        SaveCurrentPreferences();
+        // 只写入当前游戏 Config.ini，不修改全局默认模板
         var req = BuildInstallRequest(dir);
 
         try
@@ -1153,8 +1301,8 @@ public sealed partial class MainWindow : Window
                 KpiGameCount.Text = $"{_gamesHistory.Count} 款";
 
                 DeployCacheSummaryText.Text = info.FileCount == 0
-                    ? @"本地缓存池 (.\cache): 暂无缓存（首次部署自动保存）"
-                    : $@"本地缓存池 (.\cache): 已缓存 {info.FileCount} 个包 · {sizeText}";
+                    ? "本地缓存：暂无"
+                    : $"本地缓存：{info.FileCount} 包 · {sizeText}";
 
                 CacheFilesList.Children.Clear();
                 if (info.Files.Count == 0)
@@ -1453,14 +1601,7 @@ public sealed partial class MainWindow : Window
         catch { }
 
         MirrorBox.Text = _settings.MirrorPrefix;
-        SelectComboValue(EndpointBox, _settings.Endpoint);
-        SelectComboValue(FromLangBox, _settings.FromLang);
-        SelectComboValue(TargetLangBox, _settings.TargetLang);
-        ForceWrapToggle.IsOn = _settings.ForceUiResizing;
-        SplitCharsBox.Value = _settings.ForceSplitChars;
-        LineSpacingBox.Text = _settings.LineSpacingScale;
-        TextGetterCompatToggle.IsOn = _settings.TextGetterCompat;
-        CustomUrlBox.Text = _settings.CustomEndpointUrl;
+        ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: true);
 
         ThemeBox.SelectedIndex = _settings.Theme switch
         {
@@ -1482,17 +1623,40 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SaveCurrentPreferences()
+    private void SaveControlsIntoGlobalDefaults()
     {
         _settings.MirrorPrefix = MirrorBox.Text?.Trim() ?? "";
         _settings.Endpoint = EndpointBox.SelectedItem?.ToString() ?? "GoogleTranslateV2";
         _settings.FromLang = FromLangBox.SelectedItem?.ToString() ?? "ja";
         _settings.TargetLang = TargetLangBox.SelectedItem?.ToString() ?? "zh-CN";
-        _settings.ForceUiResizing = ForceWrapToggle.IsOn;
+        _settings.ForceUiResizing = CfgForceWrapToggle.IsOn;
         _settings.ForceSplitChars = GetSplitCharsValue();
-        _settings.LineSpacingScale = LineSpacingBox.Text?.Trim() ?? "0.85";
-        _settings.TextGetterCompat = TextGetterCompatToggle.IsOn;
-        _settings.CustomEndpointUrl = CustomUrlBox.Text?.Trim() ?? "";
+        _settings.LineSpacingScale = CfgLineSpacingBox.Text?.Trim() ?? "0.85";
+        _settings.TextGetterCompat = CfgTextGetterToggle.IsOn;
+        _settings.CustomEndpointUrl = CfgCustomUrlBox.Text?.Trim() ?? "";
+        _settings.EnableBatching = CfgBatchingToggle.IsOn;
+        _settings.MaxCharsPerTranslation = GetNumberBoxUint(CfgMaxCharsBox, 400);
+        _settings.IgnoreWhitespaceInDialogue = CfgIgnoreWhitespaceToggle.IsOn;
+        _settings.MinDialogueChars = GetNumberBoxUint(CfgMinDialogueBox, 20);
+        _settings.ReloadTranslationsOnFileChange = CfgReloadOnChangeToggle.IsOn;
+        _settings.OverrideFont = CfgOverrideFontBox.Text?.Trim() ?? "";
+        _settings.FallbackTmpFont = CfgTmpFontBox.Text?.Trim() ?? "";
+        _settings.EnableUgui = CfgUguiToggle.IsOn;
+        _settings.EnableNgui = CfgNguiToggle.IsOn;
+        _settings.EnableTmp = CfgTmpToggle.IsOn;
+        _settings.EnableImgui = CfgImguiToggle.IsOn;
+        _settings.EnableTextMesh = CfgTextMeshToggle.IsOn;
+        _settings.DeepLAuthKey = CfgDeepLKeyBox.Text?.Trim() ?? "";
+        _settings.BaiduAppId = CfgBaiduAppIdBox.Text?.Trim() ?? "";
+        _settings.BaiduAppSecret = CfgBaiduSecretBox.Text?.Trim() ?? "";
+        _settings.GoogleApiKey = CfgGoogleKeyBox.Text?.Trim() ?? "";
+        SaveSettings();
+    }
+
+    private void MirrorBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isInitializing) return;
+        _settings.MirrorPrefix = MirrorBox.Text?.Trim() ?? "";
         SaveSettings();
     }
 
