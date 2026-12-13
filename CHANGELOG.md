@@ -1,5 +1,17 @@
 # 更新日志 (Changelog)
 
+## v1.3.0
+
+### 全自动决策引擎升级
+- **MelonLoader 共存兼容**：自动检测已安装 MelonLoader 的游戏并改用 `XUnity.AutoTranslator-MelonMod(-IL2CPP)`，避免与 BepInEx 冲突；卸载时仅清理 XUnity 而不误删用户其他 Mod。
+- **Unity 2022+ / Unity 6 IL2CPP 自动拉取 Bleeding Edge**：自动从 `builds.bepinex.dev` 拉取最新 `BepInEx 6 Bleeding Edge` 构建，失败时优雅回退至 GitHub 预发布版。
+- **老版 Unity 4.x 汉化渲染与 TLS 1.2 自动适配**：针对 Unity 4.x 自动切换 `ReiPatcher` + `GoogleTranslateCompat`（FullNET 解决旧 Mono 2.0 无法 TLS 1.2 握手问题），并修复误写 Unity 5 专有 `OverrideFont` 导致文本不显示与 `ALT+0` 面板一闪而过的 Bug。
+- **TextMeshPro 组件自动检测**：自动识别游戏是否使用 `Unity.TextMeshPro` 并在界面给出针对性的中文字体回退提示。
+
+### 界面布局与更新清理修复
+- **修复多页布局偏移与右侧按钮裁切 Bug**：所有 `ScrollViewer` 禁用横向滚动并移除导致居中偏移的 `MaxWidth` 限制，为缓存池与游戏库标题栏补齐 `ColumnDefinitions`，任意窗口宽度下均完整自适应。
+- **自更新零残留清理**：更新下载与解压全程限制在程序目录 `.\cache\_update\`（绝不写入 C 盘），替换时自动清理 `app\` 与 `native\` 废弃旧文件（保留 `cache\` 与 `data\`），且新版重启后启动阶段会自动兜底清除 `.\cache\_update\`。
+
 ## v1.2.1
 
 ### 修复与增强

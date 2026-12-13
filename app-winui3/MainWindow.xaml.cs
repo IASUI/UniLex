@@ -96,6 +96,9 @@ public sealed partial class MainWindow : Window
         RootGrid.ActualThemeChanged += (_, _) => SyncTitleBarColors();
         SyncTitleBarColors();
 
+        // 启动时自动清理上一次自更新残留的临时目录 (.\cache\_update)，保证零垃圾残留
+        CleanupResidualUpdateTemp();
+
         // 注册 Rust 实时下载/解压进度回调
         NativeCore.EnableProgressCallback();
         NativeCore.ProgressChanged += OnNativeProgressChanged;
@@ -105,6 +108,22 @@ public sealed partial class MainWindow : Window
         _ = RefreshCacheInfoAsync();
         RenderGamesHistory();
         _ = CheckAppUpdateAsync(silentIfLatest: true);
+    }
+
+    private void CleanupResidualUpdateTemp()
+    {
+        try
+        {
+            var residual = Path.Combine(_cacheDir, "_update");
+            if (Directory.Exists(residual))
+            {
+                Directory.Delete(residual, recursive: true);
+            }
+        }
+        catch
+        {
+            // ignore transient cleanup failure
+        }
     }
 
     private void OnNativeProgressChanged(string stage, ulong downloaded, ulong total, ulong speedBps)
@@ -399,18 +418,21 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     DetectBar.Severity = InfoBarSeverity.Success;
-                    DetectBar.Title = "识别成功";
+                    DetectBar.Title = info.HasTmp ? "识别成功（含 TextMeshPro 文本组件）" : "识别成功";
+                    var tmpHint = info.HasTmp
+                        ? "（检测到 TMP 组件，若中文显示方块字请填写下方 TMP 回退中文字体名）"
+                        : "";
                     if (info.HasXUnity)
                     {
-                        DetectBar.Message = $"已通过 {info.ActiveLoader} 安装汉化插件，可直接点击「启动游戏」或更新配置。";
+                        DetectBar.Message = $"已通过 {info.ActiveLoader} 安装汉化插件，可直接点击「启动游戏」或更新配置。{tmpHint}";
                     }
-                    else if (info.RecommendedLoader == "ReiPatcher")
+                    else if (!string.IsNullOrEmpty(info.RecommendationReason))
                     {
-                        DetectBar.Message = $"检测到老版 Unity ({info.UnityVersion})，已自动推荐 ReiPatcher 兼容模式，避免 BepInEx 在旧版 mono.dll 上闪退。";
+                        DetectBar.Message = $"{info.RecommendationReason}{tmpHint}";
                     }
                     else
                     {
-                        DetectBar.Message = $"已就绪（推荐 {info.RecommendedLoader}），点击右侧「一键部署 / 更新汉化」即可自动配置。";
+                        DetectBar.Message = $"已就绪（推荐 {info.RecommendedLoader}），点击右侧「一键部署 / 更新汉化」即可自动配置。{tmpHint}";
                     }
                     UpsertGameHistory(info);
                 }
@@ -474,11 +496,15 @@ public sealed partial class MainWindow : Window
                 var il2cppInfo = string.IsNullOrEmpty(d.BepInEx6Il2CppVersion)
                     ? "未匹配到预发布包"
                     : d.BepInEx6Il2CppVersion;
+                var beInfo = string.IsNullOrEmpty(d.BepInEx6BeVersion)
+                    ? "暂未拉取到"
+                    : d.BepInEx6BeVersion;
                 AppendLog(
                     $"插件最新版本查询成功:\n" +
-                    $"  • XUnity.AutoTranslator: {d.XUnityVersion}\n" +
+                    $"  • XUnity.AutoTranslator: {d.XUnityVersion} (含 BepInEx / IL2CPP / ReiPatcher / MelonMod)\n" +
                     $"  • BepInEx 5 (Mono): {d.BepInEx5Version}\n" +
-                    $"  • BepInEx 6 (IL2CPP): {il2cppInfo}");
+                    $"  • BepInEx 6 (IL2CPP 预发布): {il2cppInfo}\n" +
+                    $"  • BepInEx 6 (IL2CPP BE 新版 Unity): {beInfo}");
             }
             else
             {
@@ -510,6 +536,7 @@ public sealed partial class MainWindow : Window
         {
             1 => "bepinex",
             2 => "reipatcher",
+            3 => "melonmod",
             _ => "auto"
         };
 
@@ -1128,18 +1155,26 @@ public sealed partial class MainWindow : Window
 
                 $wrapped = Join-Path $stageDir 'UniLex'
                 $sourceDir = if (Test-Path (Join-Path $wrapped 'UniLex.exe')) { $wrapped } else { $stageDir }
-                Write-UpdateLog "Copying files from $sourceDir to $installRoot"
+                Write-UpdateLog "Syncing files from $sourceDir to $installRoot (preserving cache & data)"
 
                 $copied = $false
                 $lastErr = $null
                 for ($attempt = 1; $attempt -le 8; $attempt++) {
                     try {
+                        # 先清理 app\ 与 native\ 旧残留文件，防止跨版本废弃 DLL 堆积（保留 cache\、data\ 和卸载程序）
+                        foreach ($sub in @('app', 'native')) {
+                            $dstSub = Join-Path $installRoot $sub
+                            $srcSub = Join-Path $sourceDir $sub
+                            if ((Test-Path $srcSub) -and (Test-Path $dstSub)) {
+                                Remove-Item -Path $dstSub -Recurse -Force
+                            }
+                        }
                         Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installRoot -Recurse -Force
                         $copied = $true
                         break
                     } catch {
                         $lastErr = $_
-                        Write-UpdateLog "Copy attempt $attempt failed: $($_.Exception.Message)"
+                        Write-UpdateLog "Sync attempt $attempt failed: $($_.Exception.Message)"
                         Start-Sleep -Milliseconds 800
                     }
                 }

@@ -40,12 +40,15 @@ public sealed record GameInfoDto(
     [property: JsonPropertyName("backend")] string Backend,
     [property: JsonPropertyName("has_bepinex")] bool HasBepInEx,
     [property: JsonPropertyName("has_reipatcher")] bool HasReiPatcher,
+    [property: JsonPropertyName("has_melonloader")] bool HasMelonLoader,
     [property: JsonPropertyName("has_xunity")] bool HasXUnity,
+    [property: JsonPropertyName("has_tmp")] bool HasTmp,
     [property: JsonPropertyName("has_config")] bool HasConfig,
     [property: JsonPropertyName("config_path")] string? ConfigPath,
     [property: JsonPropertyName("translation_dir")] string? TranslationDir,
     [property: JsonPropertyName("active_loader")] string ActiveLoader,
     [property: JsonPropertyName("recommended_loader")] string RecommendedLoader,
+    [property: JsonPropertyName("recommendation_reason")] string? RecommendationReason,
     [property: JsonPropertyName("launch_target")] string? LaunchTarget
 );
 
@@ -54,12 +57,17 @@ public sealed record PluginUpdateDto(
     [property: JsonPropertyName("xunity_mono_url")] string XUnityMonoUrl,
     [property: JsonPropertyName("xunity_il2cpp_url")] string XUnityIl2CppUrl,
     [property: JsonPropertyName("xunity_reipatcher_url")] string? XUnityReiPatcherUrl,
+    [property: JsonPropertyName("xunity_melon_url")] string? XUnityMelonUrl,
+    [property: JsonPropertyName("xunity_melon_il2cpp_url")] string? XUnityMelonIl2CppUrl,
     [property: JsonPropertyName("bepinex5_version")] string BepInEx5Version,
     [property: JsonPropertyName("bepinex5_x64_url")] string BepInEx5X64Url,
     [property: JsonPropertyName("bepinex5_x86_url")] string BepInEx5X86Url,
     [property: JsonPropertyName("bepinex6_il2cpp_version")] string BepInEx6Il2CppVersion,
     [property: JsonPropertyName("bepinex6_il2cpp_x64_url")] string BepInEx6Il2CppX64Url,
-    [property: JsonPropertyName("bepinex6_il2cpp_x86_url")] string BepInEx6Il2CppX86Url
+    [property: JsonPropertyName("bepinex6_il2cpp_x86_url")] string BepInEx6Il2CppX86Url,
+    [property: JsonPropertyName("bepinex6_be_version")] string? BepInEx6BeVersion,
+    [property: JsonPropertyName("bepinex6_be_il2cpp_x64_url")] string? BepInEx6BeIl2CppX64Url,
+    [property: JsonPropertyName("bepinex6_be_il2cpp_x86_url")] string? BepInEx6BeIl2CppX86Url
 );
 
 public sealed record CacheFileEntryDto(

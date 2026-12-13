@@ -56,17 +56,29 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
         return Err("未检测到 Unity 游戏特征文件（缺少 GameAssembly.dll 或 *_Data/Managed 目录）".into());
     }
 
-    // 决定最终使用的加载器（BepInEx 或 ReiPatcher）
+    // 决定最终使用的加载器（MelonMod / ReiPatcher / BepInEx6BE / BepInEx）
     let mode = cfg.loader_mode.trim().to_lowercase();
-    let use_reipatcher = match mode.as_str() {
+    let effective_loader = match mode.as_str() {
         "reipatcher" => {
             if info.backend == "IL2CPP" {
                 return Err("IL2CPP 游戏不支持 ReiPatcher，请选择“自动选择”或“BepInEx”模式。".into());
             }
-            true
+            "ReiPatcher"
         }
-        "bepinex" => false,
-        _ => info.recommended_loader == "ReiPatcher",
+        "melonmod" => {
+            if !info.has_melonloader {
+                return Err("未在游戏目录检测到 MelonLoader，请先安装 MelonLoader 或切换为“自动选择”。".into());
+            }
+            "MelonMod"
+        }
+        "bepinex" => {
+            if info.backend == "IL2CPP" && info.recommended_loader == "BepInEx6BE" {
+                "BepInEx6BE"
+            } else {
+                "BepInEx"
+            }
+        }
+        _ => info.recommended_loader.as_str(),
     };
 
     let cache_root_opt = if cfg.cache_dir.trim().is_empty() {
@@ -98,8 +110,20 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
     let client = build_download_client()?;
     let game_root = Path::new(&cfg.game_dir);
 
-    if use_reipatcher {
+    if effective_loader == "ReiPatcher" {
         return install_reipatcher_mode(
+            &cfg,
+            &info,
+            &updates,
+            &client,
+            cache_root_opt,
+            game_root,
+            offline_fallback_used,
+        );
+    }
+
+    if effective_loader == "MelonMod" {
+        return install_melonmod_mode(
             &cfg,
             &info,
             &updates,
@@ -118,7 +142,7 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
 
     let mut steps_summary: Vec<String> = Vec::new();
 
-    // 1. 部署 BepInEx（优先命中本地缓存）
+    // 1. 部署 BepInEx（Mono 用 BepInEx 5；Unity 2022+/6 IL2CPP 优先用 Bleeding Edge，老 IL2CPP 用 pre.2）
     if !info.has_bepinex || cfg.force_reinstall_bepinex {
         let (bep_label, bep_url) = if info.backend == "Mono" {
             let url = if info.arch == "x86" {
@@ -131,24 +155,47 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
             }
             (format!("BepInEx {}", updates.bepinex5_version), url.as_str())
         } else {
-            let url = if info.arch == "x86" {
+            let be_url = if info.arch == "x86" {
+                &updates.bepinex6_be_il2cpp_x86_url
+            } else {
+                &updates.bepinex6_be_il2cpp_x64_url
+            };
+            let pre_url = if info.arch == "x86" {
                 &updates.bepinex6_il2cpp_x86_url
             } else {
                 &updates.bepinex6_il2cpp_x64_url
             };
-            if url.is_empty() {
+
+            if effective_loader == "BepInEx6BE" && !be_url.is_empty() {
+                (
+                    format!("BepInEx {} (IL2CPP BE)", updates.bepinex6_be_version),
+                    be_url.as_str(),
+                )
+            } else if !pre_url.is_empty() {
+                (
+                    format!("BepInEx {} (IL2CPP)", updates.bepinex6_il2cpp_version),
+                    pre_url.as_str(),
+                )
+            } else if !be_url.is_empty() {
+                (
+                    format!("BepInEx {} (IL2CPP BE)", updates.bepinex6_be_version),
+                    be_url.as_str(),
+                )
+            } else {
                 return Err(
                     "检测到 IL2CPP 游戏且未能自动匹配 BepInEx 6 压缩包：请先从 builds.bepinex.dev 下载 BepInEx 6 IL2CPP 解压至游戏目录，再重新点击部署。"
                         .into(),
                 );
             }
-            (
-                format!("BepInEx {} (IL2CPP)", updates.bepinex6_il2cpp_version),
-                url.as_str(),
-            )
         };
 
-        let hit = install_package(&client, bep_url, &cfg.mirror_prefix, cache_root_opt, game_root)?;
+        // builds.bepinex.dev 不走 GitHub 镜像前缀
+        let effective_mirror = if bep_url.contains("builds.bepinex.dev") {
+            ""
+        } else {
+            cfg.mirror_prefix.as_str()
+        };
+        let hit = install_package(&client, bep_url, effective_mirror, cache_root_opt, game_root)?;
         steps_summary.push(format!(
             "{} ({})",
             bep_label,
@@ -326,6 +373,48 @@ fn install_reipatcher_mode(
     ))
 }
 
+fn install_melonmod_mode(
+    cfg: &InstallConfig,
+    info: &GameInfo,
+    updates: &UpdateInfo,
+    client: &reqwest::blocking::Client,
+    cache_root_opt: Option<&Path>,
+    game_root: &Path,
+    offline_fallback_used: bool,
+) -> Result<String, String> {
+    let melon_url = if info.backend == "IL2CPP" {
+        &updates.xunity_melon_il2cpp_url
+    } else {
+        &updates.xunity_melon_url
+    };
+    if melon_url.is_empty() {
+        return Err("未在 GitHub Releases 中匹配到对应版本的 XUnity.AutoTranslator-MelonMod 压缩包。".into());
+    }
+
+    let hit = install_package(client, melon_url, &cfg.mirror_prefix, cache_root_opt, game_root)?;
+
+    let at_dir = game_root.join("AutoTranslator");
+    fs::create_dir_all(&at_dir).map_err(|e| format!("创建 AutoTranslator 目录失败: {}", e))?;
+    let ini_path = at_dir.join("Config.ini");
+    write_translator_ini(&ini_path, cfg, info)?;
+
+    let offline_note = if offline_fallback_used {
+        "\n注：当前无法连接 GitHub，已自动使用本地缓存元数据完成离线部署。"
+    } else {
+        ""
+    };
+
+    Ok(format!(
+        "部署完成 (MelonLoader 兼容模式 · {}/{})：XUnity.AutoTranslator-MelonMod {} ({})\n配置文件: {}{}",
+        info.backend,
+        info.arch,
+        updates.xunity_version,
+        if hit { "本地缓存秒装" } else { "新下载并已缓存" },
+        ini_path.display(),
+        offline_note
+    ))
+}
+
 fn write_translator_ini(ini_path: &Path, cfg: &InstallConfig, info: &GameInfo) -> Result<(), String> {
     let is_legacy_unity = info
         .unity_version
@@ -334,22 +423,30 @@ fn write_translator_ini(ini_path: &Path, cfg: &InstallConfig, info: &GameInfo) -
         .map(|m| m <= 4)
         .unwrap_or(false);
 
+    // Unity 4.x 旧 Mono 2.0 不支持 TLS 1.2，自动把普通 Google/Bing 通道升级为 FullNET GoogleTranslateCompat
+    let mut endpoint = cfg.endpoint.trim().to_string();
+    if is_legacy_unity && (endpoint == "GoogleTranslateV2" || endpoint == "BingTranslate") {
+        endpoint = "GoogleTranslateCompat".to_string();
+    }
+
     let mut updates_map: Vec<(&str, &str, String)> = vec![
-        ("Service", "Endpoint", cfg.endpoint.trim().to_string()),
+        ("Service", "Endpoint", endpoint),
         ("General", "Language", cfg.target_lang.trim().to_string()),
         ("General", "FromLanguage", cfg.from_lang.trim().to_string()),
         ("TextFrameworks", "EnableUGUI", "True".to_string()),
         ("TextFrameworks", "EnableNGUI", "True".to_string()),
         ("TextFrameworks", "EnableTextMeshPro", "True".to_string()),
         ("TextFrameworks", "EnableIMGUI", "True".to_string()),
+        ("TextFrameworks", "EnableTextMesh", "True".to_string()),
     ];
 
     let tmp_font = cfg.fallback_tmp_font.trim();
     if !tmp_font.is_empty() || !ini_path.exists() {
         updates_map.push(("Behaviour", "FallbackFontTextMeshPro", tmp_font.to_string()));
     }
-    if is_legacy_unity && !ini_path.exists() {
-        updates_map.push(("Behaviour", "OverrideFont", "Microsoft YaHei".to_string()));
+    // 注意：Unity 4.x 不支持 Font.CreateDynamicFontFromOSFont，切勿写入 OverrideFont=Microsoft YaHei，否则会导致文本渲染与 ALT+0 面板异常
+    if is_legacy_unity {
+        updates_map.push(("Behaviour", "OverrideFont", String::new()));
     }
 
     let existing = fs::read_to_string(ini_path).unwrap_or_default();
@@ -477,6 +574,7 @@ pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
         for trans_dir in [
             root.join("BepInEx").join("Translation"),
             root.join("AutoTranslator").join("Translation"),
+            root.join("UserData").join("AutoTranslator").join("Translation"),
         ] {
             if trans_dir.is_dir() {
                 copy_dir_recursive(&trans_dir, &backup_dir)
@@ -492,6 +590,26 @@ pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
         info.as_ref().and_then(|i| i.data_dir_name.as_deref()),
     )?;
     removed.extend(rp_removed);
+
+    // 清理 MelonLoader 中的 XUnity 汉化插件（不误删用户其他 MelonLoader Mod）
+    let mods_dir = root.join("Mods");
+    if mods_dir.is_dir() {
+        for item in [
+            "XUnity.AutoTranslator",
+            "XUnity.AutoTranslator.Plugin.Core.dll",
+            "XUnity.AutoTranslator.Plugin.Core.Il2Cpp.dll",
+            "XUnity.ResourceRedirector.dll",
+        ] {
+            let p = mods_dir.join(item);
+            if p.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+                removed.push(format!("Mods/{}", item));
+            } else if p.is_file() {
+                let _ = fs::remove_file(&p);
+                removed.push(format!("Mods/{}", item));
+            }
+        }
+    }
 
     let backup_note = if backup_notes.is_empty() {
         String::new()

@@ -9,16 +9,19 @@ pub struct GameInfo {
     pub exe_name: Option<String>,
     pub data_dir_name: Option<String>,
     pub unity_version: Option<String>,
-    pub arch: String,               // "x64" | "x86" | "Unknown"
-    pub backend: String,            // "Mono" | "IL2CPP" | "NotUnity"
+    pub arch: String,                  // "x64" | "x86" | "Unknown"
+    pub backend: String,               // "Mono" | "IL2CPP" | "NotUnity"
     pub has_bepinex: bool,
     pub has_reipatcher: bool,
+    pub has_melonloader: bool,
     pub has_xunity: bool,
+    pub has_tmp: bool,
     pub has_config: bool,
     pub config_path: Option<String>,
     pub translation_dir: Option<String>,
-    pub active_loader: String,      // "BepInEx" | "ReiPatcher" | "None"
-    pub recommended_loader: String, // "BepInEx" | "ReiPatcher" | "None"
+    pub active_loader: String,         // "BepInEx" | "ReiPatcher" | "MelonLoader" | "None"
+    pub recommended_loader: String,    // "BepInEx" | "BepInEx6BE" | "ReiPatcher" | "MelonMod" | "None"
+    pub recommendation_reason: String,
     pub launch_target: Option<String>,
 }
 
@@ -44,12 +47,13 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
         return Err("指定的路径不是有效的文件夹".into());
     }
 
-    // 1. 扫描 *_Data 目录以精准定位 Unity 主程序名、后端与 Unity 引擎版本
+    // 1. 扫描 *_Data 目录以精准定位 Unity 主程序名、后端、TMP 组件与引擎版本
     let mut data_dir_path: Option<PathBuf> = None;
     let mut data_dir_name: Option<String> = None;
     let mut data_prefix: Option<String> = None;
     let mut has_managed = false;
     let mut has_il2cpp_data = false;
+    let mut has_tmp = false;
 
     if let Ok(entries) = fs::read_dir(root) {
         for entry in entries.flatten() {
@@ -71,12 +75,34 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
                     {
                         data_prefix = Some(folder_name.trim_end_matches("_Data").to_string());
                         data_dir_name = Some(folder_name);
-                        data_dir_path = Some(p);
+                        data_dir_path = Some(p.clone());
                         if is_mono_dir {
                             has_managed = true;
+                            has_tmp = managed_dir.join("Unity.TextMeshPro.dll").is_file()
+                                || managed_dir.join("TextMeshPro-1.0.55.56.0b12.dll").is_file()
+                                || fs::read_dir(&managed_dir)
+                                    .map(|rd| {
+                                        rd.flatten().any(|f| {
+                                            f.file_name()
+                                                .to_string_lossy()
+                                                .to_lowercase()
+                                                .contains("textmeshpro")
+                                        })
+                                    })
+                                    .unwrap_or(false);
                         }
                         if is_il2cpp_dir {
                             has_il2cpp_data = true;
+                            // IL2CPP 检查 global-metadata.dat 中是否引用 TextMeshPro
+                            let meta = p.join("il2cpp_data").join("Metadata").join("global-metadata.dat");
+                            if let Ok(mut mf) = File::open(&meta) {
+                                let mut buf = Vec::new();
+                                if mf.take(2 * 1024 * 1024).read_to_end(&mut buf).is_ok() {
+                                    has_tmp = buf
+                                        .windows(b"TextMeshPro".len())
+                                        .any(|w| w == b"TextMeshPro");
+                                }
+                            }
                         }
                         break;
                     }
@@ -85,7 +111,7 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
         }
     }
 
-    // 2. 查找游戏主 exe：优先匹配 <DataPrefix>.exe（Windows 不区分大小写），其次扫描根目录 .exe
+    // 2. 查找游戏主 exe
     let mut exe_path: Option<PathBuf> = None;
     if let Some(ref prefix) = data_prefix {
         let candidate = root.join(format!("{}.exe", prefix));
@@ -145,9 +171,7 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
     };
 
     // 3. 检测 Unity 引擎版本
-    let unity_version = data_dir_path
-        .as_deref()
-        .and_then(detect_unity_version);
+    let unity_version = data_dir_path.as_deref().and_then(detect_unity_version);
 
     // 4. 判断 Mono 还是 IL2CPP
     let has_game_assembly = root.join("GameAssembly.dll").exists();
@@ -160,26 +184,68 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
     }
     .to_string();
 
-    // 5. 推荐加载器：Unity 4.x 及以下老版 Mono 推荐 ReiPatcher（避免 BepInEx 5.4.23 Doorstop 4 触发 mono.dll 闪退）
-    let unity_major = unity_version.as_deref().and_then(parse_unity_major);
-    let recommended_loader = if backend == "NotUnity" {
-        "None"
-    } else if backend == "Mono" && unity_major.map(|m| m <= 4).unwrap_or(false) {
-        "ReiPatcher"
-    } else {
-        "BepInEx"
-    }
-    .to_string();
-
-    // 6. 检查现有 BepInEx / ReiPatcher / XUnity / 配置 / 译文状态
+    // 5. 检测已安装的 Mod 加载器（MelonLoader / BepInEx / ReiPatcher）
     let bepinex_dir = root.join("BepInEx");
     let has_doorstop = root.join("winhttp.dll").exists()
-        || root.join("doorstop_config.ini").exists()
-        || root.join("version.dll").exists();
+        || root.join("doorstop_config.ini").exists();
     let has_bepinex = bepinex_dir.is_dir() && has_doorstop;
 
     let has_reipatcher = root.join("ReiPatcher").join("ReiPatcher.exe").is_file();
 
+    let has_melonloader = root.join("MelonLoader").is_dir()
+        && (root.join("version.dll").exists() || root.join("dobby.dll").exists());
+
+    // 6. 全自动决策引擎：根据已装加载器 + 后端 + Unity 主版本选出最稳方案
+    let unity_major = unity_version.as_deref().and_then(parse_unity_major);
+    let (recommended_loader, recommendation_reason) = if backend == "NotUnity" {
+        (
+            "None".to_string(),
+            "未检测到 Unity 特征文件，请确认选择的是游戏根目录。".to_string(),
+        )
+    } else if has_melonloader {
+        (
+            "MelonMod".to_string(),
+            format!(
+                "检测到游戏已安装 MelonLoader，自动匹配 XUnity-MelonMod ({}) 避免与 BepInEx 冲突。",
+                backend
+            ),
+        )
+    } else if backend == "Mono" && unity_major.map(|m| m <= 4).unwrap_or(false) {
+        (
+            "ReiPatcher".to_string(),
+            format!(
+                "检测到老版 Unity {} (旧 Mono)，自动选用 ReiPatcher + GoogleTranslateCompat（规避 BepInEx 5.4 闪退与老 Mono TLS 1.2 失败）。",
+                unity_version.as_deref().unwrap_or("4.x")
+            ),
+        )
+    } else if backend == "IL2CPP" && unity_major.map(|m| m >= 2022).unwrap_or(false) {
+        (
+            "BepInEx6BE".to_string(),
+            format!(
+                "检测到新版 Unity {} (IL2CPP)，自动拉取 builds.bepinex.dev 最新 BepInEx 6 Bleeding Edge 以避免预发布旧版闪退。",
+                unity_version.as_deref().unwrap_or("2022+")
+            ),
+        )
+    } else if backend == "IL2CPP" {
+        (
+            "BepInEx".to_string(),
+            format!(
+                "检测到 IL2CPP 后端 ({})，自动匹配 BepInEx 6 IL2CPP + XUnity-IL2CPP。",
+                arch
+            ),
+        )
+    } else {
+        (
+            "BepInEx".to_string(),
+            format!(
+                "检测到现代 Mono 后端 ({} / {})，自动匹配 BepInEx 5 + XUnity-BepInEx。",
+                unity_version.as_deref().unwrap_or("Unity 5+"),
+                arch
+            ),
+        )
+    };
+
+    // 7. 检查 XUnity / 配置 / 译文状态
     let plugins_dir = bepinex_dir.join("plugins");
     let has_bepinex_xunity = plugins_dir.join("XUnity.AutoTranslator").is_dir()
         || plugins_dir.join("XUnity.AutoTranslator.Plugin.Core.dll").is_file();
@@ -187,9 +253,15 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
         .as_ref()
         .map(|d| d.join("Managed").join("XUnity.AutoTranslator.Plugin.Core.dll").is_file())
         .unwrap_or(false);
-    let has_xunity = has_bepinex_xunity || has_reipatcher_xunity;
+    let mods_dir = root.join("Mods");
+    let has_melon_xunity = mods_dir.join("XUnity.AutoTranslator").is_dir()
+        || mods_dir.join("XUnity.AutoTranslator.Plugin.Core.dll").is_file()
+        || mods_dir.join("XUnity.AutoTranslator.Plugin.Core.Il2Cpp.dll").is_file();
+    let has_xunity = has_bepinex_xunity || has_reipatcher_xunity || has_melon_xunity;
 
-    let active_loader = if has_bepinex {
+    let active_loader = if has_melonloader {
+        "MelonLoader"
+    } else if has_bepinex {
         "BepInEx"
     } else if has_reipatcher {
         "ReiPatcher"
@@ -200,32 +272,35 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
 
     let bep_cfg = bepinex_dir.join("config").join("AutoTranslatorConfig.ini");
     let rp_cfg = root.join("AutoTranslator").join("Config.ini");
-    let config_path = if has_bepinex && bep_cfg.is_file() {
-        Some(bep_cfg.to_string_lossy().to_string())
-    } else if rp_cfg.is_file() {
-        Some(rp_cfg.to_string_lossy().to_string())
-    } else if bep_cfg.is_file() {
-        Some(bep_cfg.to_string_lossy().to_string())
-    } else {
-        None
-    };
+    let melon_cfg = root.join("UserData").join("AutoTranslator").join("Config.ini");
+    let config_path = [
+        (has_bepinex, &bep_cfg),
+        (has_melonloader, &melon_cfg),
+        (true, &rp_cfg),
+        (true, &bep_cfg),
+        (true, &melon_cfg),
+    ]
+    .iter()
+    .find(|(cond, p)| *cond && p.is_file())
+    .map(|(_, p)| p.to_string_lossy().to_string());
     let has_config = config_path.is_some();
 
     let bep_trans = bepinex_dir.join("Translation");
     let rp_trans = root.join("AutoTranslator").join("Translation");
-    let translation_dir = if has_bepinex && bep_trans.is_dir() {
-        Some(bep_trans.to_string_lossy().to_string())
-    } else if rp_trans.is_dir() {
-        Some(rp_trans.to_string_lossy().to_string())
-    } else if bep_trans.is_dir() {
-        Some(bep_trans.to_string_lossy().to_string())
-    } else {
-        None
-    };
+    let melon_trans = root.join("UserData").join("AutoTranslator").join("Translation");
+    let translation_dir = [
+        (has_bepinex, &bep_trans),
+        (has_melonloader, &melon_trans),
+        (true, &rp_trans),
+        (true, &bep_trans),
+        (true, &melon_trans),
+    ]
+    .iter()
+    .find(|(cond, p)| *cond && p.is_dir())
+    .map(|(_, p)| p.to_string_lossy().to_string());
 
-    // ReiPatcher 模式下优先使用 "<游戏名> (Patch and Run).lnk" 作为启动入口
     let mut launch_target = exe_name.clone();
-    if has_reipatcher {
+    if has_reipatcher && !has_bepinex && !has_melonloader {
         if let Ok(entries) = fs::read_dir(root) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -249,12 +324,15 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
         backend,
         has_bepinex,
         has_reipatcher,
+        has_melonloader,
         has_xunity,
+        has_tmp,
         has_config,
         config_path,
         translation_dir,
         active_loader,
         recommended_loader,
+        recommendation_reason,
         launch_target,
     })
 }
@@ -264,12 +342,7 @@ pub fn parse_unity_major(ver: &str) -> Option<u32> {
 }
 
 fn detect_unity_version(data_dir: &Path) -> Option<String> {
-    let candidates = [
-        "globalgamemanagers",
-        "mainData",
-        "data.unity3d",
-        "level0",
-    ];
+    let candidates = ["globalgamemanagers", "mainData", "data.unity3d", "level0"];
     for name in candidates {
         let p = data_dir.join(name);
         if let Ok(mut f) = File::open(&p) {
@@ -284,7 +357,6 @@ fn detect_unity_version(data_dir: &Path) -> Option<String> {
     None
 }
 
-/// 从 Unity 资产文件头字节流中扫描类似 `4.6.0f3` / `2022.3.15f1` / `6000.0.23f1` 的版本串
 fn extract_unity_version_from_bytes(bytes: &[u8]) -> Option<String> {
     let mut i = 0;
     while i < bytes.len() {
@@ -315,15 +387,13 @@ fn is_valid_unity_version(s: &str) -> bool {
     if parts.len() != 3 {
         return false;
     }
-    let major: u32 = match parts[0].parse() {
-        Ok(v) if (3..=6).contains(&v) || (2017..=2035).contains(&v) || (6000..=7000).contains(&v) => v,
+    match parts[0].parse::<u32>() {
+        Ok(v) if (3..=6).contains(&v) || (2017..=2035).contains(&v) || (6000..=7000).contains(&v) => {}
         _ => return false,
-    };
-    let _ = major;
+    }
     if parts[1].is_empty() || !parts[1].bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    // 第三段形如 "0f3", "15f1", "4p2", "1b5"
     let p2 = parts[2].as_bytes();
     let mut idx = 0;
     while idx < p2.len() && p2[idx].is_ascii_digit() {
@@ -332,15 +402,13 @@ fn is_valid_unity_version(s: &str) -> bool {
     if idx == 0 || idx >= p2.len() {
         return false;
     }
-    let tag = p2[idx];
-    if !matches!(tag, b'f' | b'p' | b'b' | b'a' | b'c') {
+    if !matches!(p2[idx], b'f' | b'p' | b'b' | b'a' | b'c') {
         return false;
     }
     let rest = &p2[idx + 1..];
     !rest.is_empty() && rest.iter().all(|b| b.is_ascii_digit())
 }
 
-/// 读取 PE Header 判断 x64 (0x8664) 或 x86 (0x014c)
 fn detect_pe_arch(exe_path: &Path) -> Option<String> {
     let mut file = File::open(exe_path).ok()?;
     let mut dos = [0u8; 64];

@@ -127,8 +127,14 @@
                 </Border>
 
                 <!-- ==================== 页面 1：汉化部署 ==================== -->
-                <ScrollViewer x:Name="DeployPage" Grid.Row="2" Padding="24,16,24,24" Visibility="Visible">
-                    <StackPanel Spacing="16" MaxWidth="1120" HorizontalAlignment="Stretch">
+                <ScrollViewer x:Name="DeployPage"
+                              Grid.Row="2"
+                              Padding="24,16,24,24"
+                              HorizontalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto"
+                              Visibility="Visible">
+                    <StackPanel Spacing="16" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="2">
                             <TextBlock Text="Unity 游戏汉化部署" Style="{ThemeResource SubtitleTextBlockStyle}" />
                             <TextBlock Text="直接把游戏文件夹或主 .exe 拖进窗口，即可自动识别 Mono/IL2CPP 与架构并一键部署"
@@ -286,9 +292,10 @@
                                         </StackPanel>
 
                                         <ComboBox x:Name="LoaderModeBox" Header="注入加载器模式" SelectedIndex="0" HorizontalAlignment="Stretch">
-                                            <x:String>自动选择（推荐：Unity 4.x 用 ReiPatcher，新版用 BepInEx）</x:String>
-                                            <x:String>BepInEx 5 / 6（标准模式）</x:String>
-                                            <x:String>ReiPatcher（老 Unity 4.x / BepInEx 闪退备用）</x:String>
+                                            <x:String>自动选择（推荐：按引擎与现有框架智能匹配）</x:String>
+                                            <x:String>BepInEx 5 / 6（标准模式，新版 IL2CPP 自动用 BE）</x:String>
+                                            <x:String>ReiPatcher（Unity 4.x / BepInEx 闪退备用）</x:String>
+                                            <x:String>MelonMod（仅用于已装 MelonLoader 的游戏）</x:String>
                                         </ComboBox>
 
                                         <ComboBox x:Name="EndpointBox" Header="翻译接口 (Endpoint)" SelectedIndex="0" HorizontalAlignment="Stretch">
@@ -384,12 +391,18 @@
                 </ScrollViewer>
 
                 <!-- ==================== 页面 2：缓存与游戏库 ==================== -->
-                <ScrollViewer x:Name="CachePage" Grid.Row="2" Padding="24,16,24,24" Visibility="Collapsed">
-                    <StackPanel Spacing="16" MaxWidth="980" HorizontalAlignment="Stretch">
+                <ScrollViewer x:Name="CachePage"
+                              Grid.Row="2"
+                              Padding="24,16,24,24"
+                              HorizontalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <StackPanel Spacing="16" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="2">
                             <TextBlock Text="本地缓存与已管理游戏" Style="{ThemeResource SubtitleTextBlockStyle}" />
                             <TextBlock Text="所有缓存包与记录均保存在 UniLex 程序目录内（.\cache 与 .\data），绿色便携不污染系统盘"
-                                       Style="{ThemeResource CaptionTextBlockStyle}" Opacity="0.7" />
+                                       Style="{ThemeResource CaptionTextBlockStyle}" Opacity="0.7" TextWrapping="Wrap" />
                         </StackPanel>
 
                         <!-- 本地缓存池卡片 -->
@@ -397,12 +410,16 @@
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="16">
                             <StackPanel Spacing="12">
-                                <Grid>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
                                         <TextBlock Text="插件本地缓存池" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                         <TextBlock x:Name="CachePathText" FontSize="12" Opacity="0.68" TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <Button x:Name="RefreshCacheBtn" Content="刷新" Click="RefreshCache_Click" />
                                         <Button x:Name="OpenCacheDirBtn" Content="打开缓存目录" Click="OpenCacheDir_Click" />
                                         <Button x:Name="ClearCacheBtn" Content="清空缓存" Click="ClearCache_Click" />
@@ -420,13 +437,17 @@
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="16">
                             <StackPanel Spacing="12">
-                                <Grid>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
                                         <TextBlock Text="最近管理的 Unity 游戏" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                         <TextBlock Text="点击“载入”可快速切回该游戏进行部署、打开译文或卸载"
-                                                   FontSize="12" Opacity="0.68" />
+                                                   FontSize="12" Opacity="0.68" TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <Button Content="清空列表" HorizontalAlignment="Right" VerticalAlignment="Center" Click="ClearGamesHistory_Click" />
+                                    <Button Grid.Column="1" Content="清空列表" VerticalAlignment="Center" Click="ClearGamesHistory_Click" />
                                 </Grid>
 
                                 <StackPanel x:Name="GamesHistoryList" Spacing="8" />
@@ -436,8 +457,14 @@
                 </ScrollViewer>
 
                 <!-- ==================== 页面 3：设置与关于 ==================== -->
-                <ScrollViewer x:Name="SettingsPage" Grid.Row="2" Padding="24,16,24,24" Visibility="Collapsed">
-                    <StackPanel Spacing="16" MaxWidth="780" HorizontalAlignment="Stretch">
+                <ScrollViewer x:Name="SettingsPage"
+                              Grid.Row="2"
+                              Padding="24,16,24,24"
+                              HorizontalScrollMode="Disabled"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <StackPanel Spacing="16" HorizontalAlignment="Stretch">
                         <TextBlock Text="设置与关于" Style="{ThemeResource SubtitleTextBlockStyle}" />
 
                         <!-- 外观设置 -->

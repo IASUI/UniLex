@@ -35,12 +35,22 @@ pub struct UpdateInfo {
     pub xunity_il2cpp_url: String,
     #[serde(default)]
     pub xunity_reipatcher_url: String,
+    #[serde(default)]
+    pub xunity_melon_url: String,
+    #[serde(default)]
+    pub xunity_melon_il2cpp_url: String,
     pub bepinex5_version: String,
     pub bepinex5_x64_url: String,
     pub bepinex5_x86_url: String,
     pub bepinex6_il2cpp_version: String,
     pub bepinex6_il2cpp_x64_url: String,
     pub bepinex6_il2cpp_x86_url: String,
+    #[serde(default)]
+    pub bepinex6_be_version: String,
+    #[serde(default)]
+    pub bepinex6_be_il2cpp_x64_url: String,
+    #[serde(default)]
+    pub bepinex6_be_il2cpp_x86_url: String,
 }
 
 #[derive(Serialize)]
@@ -310,6 +320,71 @@ fn find_asset_url(assets: &[GhAsset], includes: &[&str], excludes: &[&str]) -> S
         .unwrap_or_default()
 }
 
+fn parse_bepinex_be_html(html: &str) -> (String, String, String) {
+    let mut version = String::new();
+    let mut x64_url = String::new();
+    let mut x86_url = String::new();
+
+    let needle = "href=\"";
+    let mut pos = 0;
+    while let Some(found) = html[pos..].find(needle) {
+        let start = pos + found + needle.len();
+        if let Some(end_rel) = html[start..].find('"') {
+            let href = &html[start..start + end_rel];
+            if href.contains("BepInEx-Unity.IL2CPP-win-") && href.ends_with(".zip") {
+                let full = if href.starts_with("http") {
+                    href.to_string()
+                } else if href.starts_with('/') {
+                    format!("https://builds.bepinex.dev{}", href)
+                } else {
+                    format!("https://builds.bepinex.dev/{}", href)
+                };
+
+                if x64_url.is_empty() && href.contains("win-x64") {
+                    x64_url = full;
+                    if version.is_empty() {
+                        if let Some(idx) = href.find("6.0.0-be.") {
+                            let tail = &href[idx..];
+                            let v = tail
+                                .split(['+', '%', '.'])
+                                .take(4)
+                                .collect::<Vec<_>>()
+                                .join(".");
+                            version = v;
+                        }
+                    }
+                } else if x86_url.is_empty() && href.contains("win-x86") {
+                    x86_url = full;
+                }
+                if !x64_url.is_empty() && !x86_url.is_empty() {
+                    break;
+                }
+            }
+            pos = start + end_rel + 1;
+        } else {
+            break;
+        }
+    }
+
+    (version, x64_url, x86_url)
+}
+
+fn fetch_bepinex6_be(client: &Client) -> (String, String, String) {
+    if let Ok(resp) = get_with_retry(
+        client,
+        "https://builds.bepinex.dev/projects/bepinex_be",
+        None,
+        "BepInEx 6 Bleeding Edge",
+    ) {
+        if resp.status().is_success() {
+            if let Ok(html) = resp.text() {
+                return parse_bepinex_be_html(&html);
+            }
+        }
+    }
+    (String::new(), String::new(), String::new())
+}
+
 pub fn check_github_updates() -> Result<UpdateInfo, String> {
     let client = build_api_client()?;
 
@@ -365,6 +440,9 @@ pub fn check_github_updates() -> Result<UpdateInfo, String> {
         }
     }
 
+    let (bepinex6_be_version, bepinex6_be_il2cpp_x64_url, bepinex6_be_il2cpp_x86_url) =
+        fetch_bepinex6_be(&client);
+
     Ok(UpdateInfo {
         xunity_version: xunity.tag_name,
         xunity_mono_url: find_asset_url(
@@ -382,12 +460,25 @@ pub fn check_github_updates() -> Result<UpdateInfo, String> {
             &["XUnity.AutoTranslator-ReiPatcher", ".zip"],
             &[],
         ),
+        xunity_melon_url: find_asset_url(
+            &xunity.assets,
+            &["XUnity.AutoTranslator-MelonMod", ".zip"],
+            &["IL2CPP"],
+        ),
+        xunity_melon_il2cpp_url: find_asset_url(
+            &xunity.assets,
+            &["XUnity.AutoTranslator-MelonMod-IL2CPP", ".zip"],
+            &[],
+        ),
         bepinex5_version: bepinex5.tag_name,
         bepinex5_x64_url: find_asset_url(&bepinex5.assets, &["win_x64", ".zip"], &[]),
         bepinex5_x86_url: find_asset_url(&bepinex5.assets, &["win_x86", ".zip"], &[]),
         bepinex6_il2cpp_version,
         bepinex6_il2cpp_x64_url,
         bepinex6_il2cpp_x86_url,
+        bepinex6_be_version,
+        bepinex6_be_il2cpp_x64_url,
+        bepinex6_be_il2cpp_x86_url,
     })
 }
 
