@@ -142,8 +142,9 @@ public sealed partial class MainWindow : Window
         RootGrid.ActualThemeChanged += (_, _) => SyncTitleBarColors();
         SyncTitleBarColors();
 
-        // 启动时兜底清理上次自更新临时目录
+        // 启动时兜底清理上次自更新临时目录，并同步 Windows「已安装的应用」版本号
         SelfUpdateService.CleanupResidualUpdateTemp(_cacheDir);
+        SelfUpdateService.SyncInstalledAppVersion(CurrentVersion);
 
         NativeCore.EnableProgressCallback();
         NativeCore.ProgressChanged += OnNativeProgressChanged;

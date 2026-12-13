@@ -23,6 +23,7 @@ SetupIconFile=..\app-winui3\Assets\UniLex.ico
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
+UninstallDisplayName=UniLex
 UninstallDisplayIcon={app}\UniLex.exe
 AppMutex=Local\UniLex_SingleInstance_8E3C6B72
 CloseApplications=force

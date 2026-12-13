@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -7,6 +8,24 @@ namespace UniLex;
 
 internal static class SelfUpdateService
 {
+    private const string UninstallRegSubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E3C6B72-7C2F-4F9A-9D55-2F8F77B0C9E1}_is1";
+
+    /// <summary>
+    /// 同步更新 Windows「已安装的应用」注册表版本号，解决应用内自更新后系统列表仍显示旧版本的问题。
+    /// </summary>
+    public static void SyncInstalledAppVersion(string currentVersion)
+    {
+        if (string.IsNullOrWhiteSpace(currentVersion)) return;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(UninstallRegSubKey, writable: true);
+            if (key is null) return;
+            key.SetValue("DisplayName", "UniLex", RegistryValueKind.String);
+            key.SetValue("DisplayVersion", currentVersion.Trim(), RegistryValueKind.String);
+        }
+        catch { }
+    }
+
     public static void CleanupResidualUpdateTemp(string cacheDir)
     {
         try
