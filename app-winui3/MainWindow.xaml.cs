@@ -950,6 +950,7 @@ public sealed partial class MainWindow : Window
     {
         if (!silentIfLatest)
         {
+            AppUpdateStatusText.Text = $"正在检查 {RepoOwner}/{RepoName} 最新版本...";
             SetBusy(true, $"正在检查 {RepoOwner}/{RepoName} 最新版本...");
         }
 
@@ -967,18 +968,37 @@ public sealed partial class MainWindow : Window
                         ? $"当前版本 v{CurrentVersion}，请前往 GitHub Releases 页面手动下载新版。"
                         : $"当前版本 v{CurrentVersion}，点击“立即更新”将自动下载 {info.AssetName} 并重启应用。";
                     AppUpdateBar.Severity = InfoBarSeverity.Informational;
-                    ApplyAppUpdateBtn.IsEnabled = !string.IsNullOrEmpty(info.DownloadUrl);
-                    ApplyAppUpdateMirrorBtn.IsEnabled = !string.IsNullOrEmpty(info.DownloadUrl);
+                    bool hasZip = !string.IsNullOrEmpty(info.DownloadUrl);
+                    ApplyAppUpdateBtn.Visibility = Visibility.Visible;
+                    ApplyAppUpdateMirrorBtn.Visibility = Visibility.Visible;
+                    ApplyAppUpdateBtn.IsEnabled = hasZip;
+                    ApplyAppUpdateMirrorBtn.IsEnabled = hasZip;
                     AppUpdateBar.IsOpen = true;
+                    AppUpdateStatusText.Text = $"发现新版本 {info.LatestVersion}（当前 v{CurrentVersion}），请点击顶部横幅立即更新。";
                     AppendLog($"检测到 UniLex 新版本: {info.LatestVersion} (当前 v{CurrentVersion})");
                 }
                 else if (!silentIfLatest)
                 {
+                    _pendingAppUpdate = null;
+                    AppUpdateBar.Title = "当前已是最新版本";
+                    AppUpdateBar.Message = $"UniLex v{CurrentVersion} 已是最新正式版（远端最新：{info.LatestVersion}）。";
+                    AppUpdateBar.Severity = InfoBarSeverity.Success;
+                    ApplyAppUpdateBtn.Visibility = Visibility.Collapsed;
+                    ApplyAppUpdateMirrorBtn.Visibility = Visibility.Collapsed;
+                    AppUpdateBar.IsOpen = true;
+                    AppUpdateStatusText.Text = $"当前已是最新版本 (v{CurrentVersion})。";
                     AppendLog($"UniLex 已是最新版本 (v{CurrentVersion})。");
                 }
             }
             else if (!silentIfLatest)
             {
+                AppUpdateBar.Title = "检查软件更新失败";
+                AppUpdateBar.Message = res.Error ?? "网络请求失败，请检查代理或点击下方在浏览器查看。";
+                AppUpdateBar.Severity = InfoBarSeverity.Error;
+                ApplyAppUpdateBtn.Visibility = Visibility.Collapsed;
+                ApplyAppUpdateMirrorBtn.Visibility = Visibility.Collapsed;
+                AppUpdateBar.IsOpen = true;
+                AppUpdateStatusText.Text = $"检查更新失败: {res.Error}";
                 AppendLog($"检查 UniLex 软件更新失败: {res.Error}");
             }
         }
@@ -986,6 +1006,13 @@ public sealed partial class MainWindow : Window
         {
             if (!silentIfLatest)
             {
+                AppUpdateBar.Title = "检查软件更新异常";
+                AppUpdateBar.Message = ex.Message;
+                AppUpdateBar.Severity = InfoBarSeverity.Error;
+                ApplyAppUpdateBtn.Visibility = Visibility.Collapsed;
+                ApplyAppUpdateMirrorBtn.Visibility = Visibility.Collapsed;
+                AppUpdateBar.IsOpen = true;
+                AppUpdateStatusText.Text = $"检查更新异常: {ex.Message}";
                 AppendLog($"检查 UniLex 软件更新异常: {ex.Message}");
             }
         }

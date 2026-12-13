@@ -293,6 +293,7 @@
 
                                         <ComboBox x:Name="EndpointBox" Header="翻译接口 (Endpoint)" SelectedIndex="0" HorizontalAlignment="Stretch">
                                             <x:String>GoogleTranslateV2</x:String>
+                                            <x:String>GoogleTranslateCompat</x:String>
                                             <x:String>BingTranslate</x:String>
                                             <x:String>DeepLTranslate</x:String>
                                             <x:String>PapagoTranslate</x:String>
@@ -491,6 +492,12 @@
                                     <Button Content="打开程序目录" Click="OpenAppRoot_Click" />
                                     <HyperlinkButton Content="GitHub 仓库" NavigateUri="https://github.com/IASUI/UniLex" />
                                 </StackPanel>
+
+                                <TextBlock x:Name="AppUpdateStatusText"
+                                           FontSize="12"
+                                           Opacity="0.78"
+                                           TextWrapping="Wrap"
+                                           Text="点击「检查软件更新」将直接通过无 API 限流通道检测最新版本。" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

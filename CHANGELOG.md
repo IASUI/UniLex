@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v1.2.1
+
+### 修复与增强
+- **彻底解决共享 VPN 节点触发 GitHub API 403 限流导致无法检查更新的问题**：检查应用更新与插件更新改为优先走无 API 速率限制的 GitHub 网页通道（`releases/latest` + `expanded_assets`），自动保留 API 通道兜底，共享 VPN 下秒出结果不再报 403。
+- **修复「设置与关于」页点击「检查软件更新」无明显反馈的问题**：无论发现新版本、已是最新版还是发生网络异常，都会直接在全局顶部提示条与设置页按钮下方明确展示状态。
+- **先测后发**：本版本先通过 CI 构建 Artifact 并在真机完成 `check_app_update` / `check_updates` / `detect_game` / `download_app_update` 实测验收后正式发布。
+
 ## v1.2.0
 
 ### 新增与优化

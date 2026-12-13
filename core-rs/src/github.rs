@@ -20,7 +20,7 @@ struct GhRelease {
     assets: Vec<GhAsset>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug)]
 struct GhAsset {
     name: String,
     browser_download_url: String,
@@ -54,16 +54,16 @@ pub struct AppUpdateInfo {
 
 pub fn build_api_client() -> Result<Client, String> {
     Client::builder()
-        .user_agent("UniLex/1.1")
+        .user_agent("UniLex/1.2")
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(25))
         .build()
-        .map_err(|e| format!("创建 HTTP API 客户端失败: {}", e))
+        .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))
 }
 
 pub fn build_download_client() -> Result<Client, String> {
     Client::builder()
-        .user_agent("UniLex/1.1")
+        .user_agent("UniLex/1.2")
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
         .build()
@@ -84,16 +84,176 @@ fn fetch_json<T: for<'de> Deserialize<'de>>(
     let status = resp.status();
     if !status.is_success() {
         if status.as_u16() == 403 {
-            return Err(format!(
-                "请求 {} 被 GitHub 限流 (HTTP 403)，请稍后重试或切换网络环境",
-                label
-            ));
+            return Err(format!("请求 {} 被 GitHub API 限流 (HTTP 403)", label));
         }
-        return Err(format!("请求 {} 返回异常状态码: HTTP {}", label, status.as_u16()));
+        return Err(format!(
+            "请求 {} 返回异常状态码: HTTP {}",
+            label,
+            status.as_u16()
+        ));
     }
 
     resp.json::<T>()
         .map_err(|e| format!("解析 {} JSON 失败: {}", label, e))
+}
+
+/// 从 GitHub 网页端 expanded_assets HTML 中提取所有真实下载链接（完全不受 api.github.com 60次/小时 限流影响）
+fn parse_expanded_assets_html(html: &str) -> Vec<GhAsset> {
+    let mut assets = Vec::new();
+    let mut seen = Vec::new();
+    let needle = "href=\"/";
+    let mut pos = 0;
+
+    while let Some(found) = html[pos..].find(needle) {
+        let start = pos + found + 6; // 指向 '/'
+        if let Some(end_rel) = html[start..].find('"') {
+            let href = &html[start..start + end_rel];
+            if href.contains("/releases/download/") {
+                let full_url = format!("https://github.com{}", href);
+                if !seen.contains(&full_url) {
+                    let raw_name = href.rsplit('/').next().unwrap_or_default();
+                    let name = raw_name.split('?').next().unwrap_or(raw_name).to_string();
+                    if !name.is_empty() {
+                        seen.push(full_url.clone());
+                        assets.push(GhAsset {
+                            name,
+                            browser_download_url: full_url,
+                        });
+                    }
+                }
+            }
+            pos = start + end_rel + 1;
+        } else {
+            break;
+        }
+    }
+
+    assets
+}
+
+fn fetch_tag_assets_via_web(
+    client: &Client,
+    owner: &str,
+    repo: &str,
+    tag: &str,
+) -> Result<Vec<GhAsset>, String> {
+    let url = format!(
+        "https://github.com/{}/{}/releases/expanded_assets/{}",
+        owner, repo, tag
+    );
+    let resp = client
+        .get(&url)
+        .send()
+        .map_err(|e| format!("获取 {}/{} 附件列表失败: {}", owner, repo, e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "获取 {}/{} 附件列表返回 HTTP {}",
+            owner,
+            repo,
+            resp.status().as_u16()
+        ));
+    }
+
+    let html = resp
+        .text()
+        .map_err(|e| format!("读取附件列表内容失败: {}", e))?;
+    Ok(parse_expanded_assets_html(&html))
+}
+
+/// 通过 `https://github.com/{owner}/{repo}/releases/latest` 网页跳转获取最新 Release（无 API 速率限制）
+/// 返回 `Ok(None)` 表示该仓库尚未发布任何 Release。
+fn fetch_latest_release_via_web(
+    client: &Client,
+    owner: &str,
+    repo: &str,
+) -> Result<Option<GhRelease>, String> {
+    let latest_url = format!("https://github.com/{}/{}/releases/latest", owner, repo);
+    let resp = client
+        .get(&latest_url)
+        .send()
+        .map_err(|e| format!("访问 {}/{} 最新 Release 页面失败: {}", owner, repo, e))?;
+
+    let status = resp.status();
+    if status.as_u16() == 404 {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(format!(
+            "访问 {}/{} Release 页面返回 HTTP {}",
+            owner,
+            repo,
+            status.as_u16()
+        ));
+    }
+
+    let final_url = resp.url().as_str().to_string();
+    // 有 Release 时重定向至 .../releases/tag/<tag>；无 Release 时停留在 .../releases
+    let tag_marker = "/releases/tag/";
+    let tag = match final_url.find(tag_marker) {
+        Some(idx) => {
+            let tail = &final_url[idx + tag_marker.len()..];
+            tail.split(['?', '#']).next().unwrap_or("").trim().to_string()
+        }
+        None => return Ok(None),
+    };
+
+    if tag.is_empty() {
+        return Ok(None);
+    }
+
+    let assets = fetch_tag_assets_via_web(client, owner, repo, &tag)?;
+    Ok(Some(GhRelease {
+        tag_name: tag,
+        html_url: final_url,
+        body: None,
+        prerelease: false,
+        assets,
+    }))
+}
+
+/// 优先走无 API 限流的 GitHub 网页通道，失败时自动回退至 api.github.com
+fn fetch_latest_release_resilient(
+    client: &Client,
+    owner: &str,
+    repo: &str,
+    label: &str,
+) -> Result<Option<GhRelease>, String> {
+    match fetch_latest_release_via_web(client, owner, repo) {
+        Ok(rel_opt) => Ok(rel_opt),
+        Err(web_err) => {
+            let api_url = format!(
+                "https://api.github.com/repos/{}/{}/releases/latest",
+                owner, repo
+            );
+            let resp = client
+                .get(&api_url)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .map_err(|api_err| {
+                    format!(
+                        "获取 {} 失败（网页通道: {}；API 通道: {}）",
+                        label, web_err, api_err
+                    )
+                })?;
+
+            if resp.status().as_u16() == 404 {
+                return Ok(None);
+            }
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "获取 {} 失败（网页通道: {}；API 状态码: HTTP {}）",
+                    label,
+                    web_err,
+                    resp.status().as_u16()
+                ));
+            }
+            let rel = resp
+                .json::<GhRelease>()
+                .map_err(|e| format!("解析 {} JSON 失败: {}", label, e))?;
+            Ok(Some(rel))
+        }
+    }
 }
 
 fn find_asset_url(assets: &[GhAsset], includes: &[&str], excludes: &[&str]) -> String {
@@ -110,19 +270,24 @@ fn find_asset_url(assets: &[GhAsset], includes: &[&str], excludes: &[&str]) -> S
 pub fn check_github_updates() -> Result<UpdateInfo, String> {
     let client = build_api_client()?;
 
-    let xunity: GhRelease = fetch_json(
+    let xunity = fetch_latest_release_resilient(
         &client,
-        "https://api.github.com/repos/bbepis/XUnity.AutoTranslator/releases/latest",
+        "bbepis",
+        "XUnity.AutoTranslator",
         "XUnity.AutoTranslator 更新",
-    )?;
+    )?
+    .ok_or_else(|| "未找到 XUnity.AutoTranslator Release".to_string())?;
 
-    let bepinex5: GhRelease = fetch_json(
+    let bepinex5 = fetch_latest_release_resilient(
         &client,
-        "https://api.github.com/repos/BepInEx/BepInEx/releases/latest",
+        "BepInEx",
+        "BepInEx",
         "BepInEx 5 更新",
-    )?;
+    )?
+    .ok_or_else(|| "未找到 BepInEx Release".to_string())?;
 
-    // 尝试查找最新包含 Unity.IL2CPP Windows 构建的 BepInEx 6 预发布版（失败不阻断 Mono 更新）
+    // 尝试查找最新包含 Unity.IL2CPP Windows 构建的 BepInEx 6 预发布版；
+    // 若 api.github.com 限流 403，自动通过网页通道兜底获取 v6.0.0-pre.2
     let mut bepinex6_il2cpp_version = String::new();
     let mut bepinex6_il2cpp_x64_url = String::new();
     let mut bepinex6_il2cpp_x86_url = String::new();
@@ -144,9 +309,21 @@ pub fn check_github_updates() -> Result<UpdateInfo, String> {
         }
     }
 
+    if bepinex6_il2cpp_x64_url.is_empty() && bepinex6_il2cpp_x86_url.is_empty() {
+        let fallback_tag = "v6.0.0-pre.2";
+        if let Ok(assets) = fetch_tag_assets_via_web(&client, "BepInEx", "BepInEx", fallback_tag) {
+            let x64 = find_asset_url(&assets, &["Unity.IL2CPP", "win-x64", ".zip"], &[]);
+            let x86 = find_asset_url(&assets, &["Unity.IL2CPP", "win-x86", ".zip"], &[]);
+            if !x64.is_empty() || !x86.is_empty() {
+                bepinex6_il2cpp_version = fallback_tag.to_string();
+                bepinex6_il2cpp_x64_url = x64;
+                bepinex6_il2cpp_x86_url = x86;
+            }
+        }
+    }
+
     Ok(UpdateInfo {
         xunity_version: xunity.tag_name,
-        // 精准匹配 XUnity.AutoTranslator-BepInEx，避免误匹配 XUnity.ResourceRedirector
         xunity_mono_url: find_asset_url(
             &xunity.assets,
             &["XUnity.AutoTranslator-BepInEx", ".zip"],
@@ -183,37 +360,22 @@ pub fn check_app_update(
     }
 
     let client = build_api_client()?;
-    let url = format!("https://api.github.com/repos/{}/{}/releases/latest", owner, repo);
+    let rel_opt = fetch_latest_release_resilient(&client, owner, repo, "UniLex 应用更新")?;
 
-    let resp = client
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .map_err(|e| format!("检查 UniLex 应用更新失败: {}", e))?;
-
-    let status = resp.status();
-    if status.as_u16() == 404 {
-        // 仓库尚未发布任何 Release，视为已是最新
-        return Ok(AppUpdateInfo {
-            current_version: current_version.to_string(),
-            latest_version: current_version.to_string(),
-            has_update: false,
-            release_notes: String::new(),
-            download_url: String::new(),
-            asset_name: String::new(),
-            html_url: format!("https://github.com/{}/{}/releases", owner, repo),
-        });
-    }
-    if !status.is_success() {
-        if status.as_u16() == 403 {
-            return Err("检查应用更新被 GitHub 限流 (HTTP 403)，请稍后重试".into());
+    let release = match rel_opt {
+        Some(r) => r,
+        None => {
+            return Ok(AppUpdateInfo {
+                current_version: current_version.to_string(),
+                latest_version: current_version.to_string(),
+                has_update: false,
+                release_notes: String::new(),
+                download_url: String::new(),
+                asset_name: String::new(),
+                html_url: format!("https://github.com/{}/{}/releases", owner, repo),
+            });
         }
-        return Err(format!("检查应用更新失败: HTTP {}", status.as_u16()));
-    }
-
-    let release: GhRelease = resp
-        .json()
-        .map_err(|e| format!("解析应用更新 JSON 失败: {}", e))?;
+    };
 
     let asset = release
         .assets
@@ -264,7 +426,6 @@ pub fn download_app_update(
     progress::check_cancelled()?;
     progress::report("正在校验更新压缩包完整性...", 0, 0, 0);
 
-    // 校验是否为合法 ZIP 包，防止镜像返回错误 HTML 页覆盖程序
     let archive = ZipArchive::new(Cursor::new(&bytes))
         .map_err(|e| format!("下载的更新文件不是有效的 ZIP 压缩包: {}", e))?;
     if archive.len() == 0 {
@@ -317,9 +478,26 @@ mod tests {
     #[test]
     fn test_semver_compare() {
         assert!(is_newer_version("1.0.0", "v1.0.1"));
+        assert!(is_newer_version("1.1.1", "v1.2.0"));
         assert!(is_newer_version("v1.2.9", "v1.10.0"));
         assert!(!is_newer_version("1.0.0", "v1.0.0"));
         assert!(!is_newer_version("1.2.0", "v1.1.9"));
+    }
+
+    #[test]
+    fn test_parse_expanded_assets_html() {
+        let html = r#"
+            <a href="/IASUI/UniLex/releases/download/v1.2.0/UniLex-Portable-win-x64.zip">zip</a>
+            <a href="/IASUI/UniLex/releases/download/v1.2.0/UniLex-Setup-win-x64.exe">exe</a>
+            <a href="/IASUI/UniLex/releases/download/v1.2.0/UniLex-Portable-win-x64.zip">dup</a>
+        "#;
+        let assets = parse_expanded_assets_html(html);
+        assert_eq!(assets.len(), 2);
+        assert_eq!(assets[0].name, "UniLex-Portable-win-x64.zip");
+        assert_eq!(
+            assets[0].browser_download_url,
+            "https://github.com/IASUI/UniLex/releases/download/v1.2.0/UniLex-Portable-win-x64.zip"
+        );
     }
 
     #[test]
