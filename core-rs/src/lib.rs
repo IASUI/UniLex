@@ -72,6 +72,21 @@ pub extern "C" fn install_and_configure(config_json_ptr: *const c_char) -> *mut 
 }
 
 #[no_mangle]
+pub extern "C" fn save_config_only(config_json_ptr: *const c_char) -> *mut c_char {
+    ffi_guard(|| {
+        let raw = from_c_str(config_json_ptr);
+        let cfg = serde_json::from_str::<installer::InstallConfig>(&raw)
+            .map_err(|e| format!("配置 JSON 解析失败: {}", e))?;
+        installer::save_config_only(cfg)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn read_game_config(dir_ptr: *const c_char) -> *mut c_char {
+    ffi_guard(|| installer::read_game_config(&from_c_str(dir_ptr)))
+}
+
+#[no_mangle]
 pub extern "C" fn uninstall_l10n(config_json_ptr: *const c_char) -> *mut c_char {
     ffi_guard(|| {
         let raw = from_c_str(config_json_ptr);

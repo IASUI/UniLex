@@ -17,7 +17,25 @@ public sealed record InstallRequest(
     [property: JsonPropertyName("fallback_tmp_font")] string FallbackTmpFont,
     [property: JsonPropertyName("force_reinstall_bepinex")] bool ForceReinstallBepInEx,
     [property: JsonPropertyName("cache_dir")] string CacheDir,
-    [property: JsonPropertyName("loader_mode")] string LoaderMode
+    [property: JsonPropertyName("loader_mode")] string LoaderMode,
+    [property: JsonPropertyName("force_ui_resizing")] bool ForceUiResizing,
+    [property: JsonPropertyName("force_split_chars")] uint ForceSplitChars,
+    [property: JsonPropertyName("line_spacing_scale")] string LineSpacingScale,
+    [property: JsonPropertyName("text_getter_compat")] bool TextGetterCompat,
+    [property: JsonPropertyName("custom_endpoint_url")] string CustomEndpointUrl
+);
+
+public sealed record GameIniConfigDto(
+    [property: JsonPropertyName("config_path")] string ConfigPath,
+    [property: JsonPropertyName("endpoint")] string Endpoint,
+    [property: JsonPropertyName("from_lang")] string FromLang,
+    [property: JsonPropertyName("target_lang")] string TargetLang,
+    [property: JsonPropertyName("fallback_tmp_font")] string FallbackTmpFont,
+    [property: JsonPropertyName("force_ui_resizing")] bool ForceUiResizing,
+    [property: JsonPropertyName("force_split_chars")] uint ForceSplitChars,
+    [property: JsonPropertyName("line_spacing_scale")] string LineSpacingScale,
+    [property: JsonPropertyName("text_getter_compat")] bool TextGetterCompat,
+    [property: JsonPropertyName("custom_endpoint_url")] string CustomEndpointUrl
 );
 
 public sealed record UninstallRequest(
@@ -135,6 +153,12 @@ public static partial class NativeCore
     private static partial IntPtr install_and_configure(string configJson);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr save_config_only(string configJson);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr read_game_config(string dir);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr uninstall_l10n(string configJson);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
@@ -168,10 +192,7 @@ public static partial class NativeCore
             var stage = stagePtr == IntPtr.Zero ? string.Empty : (Marshal.PtrToStringUTF8(stagePtr) ?? string.Empty);
             ProgressChanged?.Invoke(stage, downloaded, total, speedBps);
         }
-        catch
-        {
-            // Never let managed exceptions escape into native FFI
-        }
+        catch { }
     }
 
     public static void EnableProgressCallback()
@@ -184,22 +205,12 @@ public static partial class NativeCore
                 set_progress_callback((IntPtr)ptr);
             }
         }
-        catch
-        {
-            // Ignore if DLL not loaded yet
-        }
+        catch { }
     }
 
     public static void CancelCurrentOperation()
     {
-        try
-        {
-            cancel_current_operation();
-        }
-        catch
-        {
-            // Ignore
-        }
+        try { cancel_current_operation(); } catch { }
     }
 
     private static string ConsumeRustString(IntPtr ptr)
@@ -229,6 +240,12 @@ public static partial class NativeCore
 
     public static ApiEnvelope<string> InstallAndConfigure(InstallRequest config) =>
         Parse<string>(ConsumeRustString(install_and_configure(JsonSerializer.Serialize(config))));
+
+    public static ApiEnvelope<string> SaveConfigOnly(InstallRequest config) =>
+        Parse<string>(ConsumeRustString(save_config_only(JsonSerializer.Serialize(config))));
+
+    public static ApiEnvelope<GameIniConfigDto> ReadGameConfig(string dir) =>
+        Parse<GameIniConfigDto>(ConsumeRustString(read_game_config(dir)));
 
     public static ApiEnvelope<string> Uninstall(UninstallRequest config) =>
         Parse<string>(ConsumeRustString(uninstall_l10n(JsonSerializer.Serialize(config))));

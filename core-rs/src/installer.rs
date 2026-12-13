@@ -4,7 +4,7 @@ use crate::cache::{
 use crate::detector::{detect_unity_game, parse_unity_major, GameInfo};
 use crate::github::{apply_mirror, build_download_client, check_github_updates, UpdateInfo};
 use crate::progress::{self, download_bytes_with_progress};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Cursor, Write};
@@ -21,7 +21,7 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 #[derive(Deserialize)]
 pub struct InstallConfig {
     pub game_dir: String,
-    pub endpoint: String,      // 例如 "GoogleTranslateV2" / "BingTranslate" / "DeepLTranslate"
+    pub endpoint: String,      // 例如 "GoogleTranslateV2" / "GoogleTranslateCompat" / "BingTranslate" / "CustomTranslate"
     pub from_lang: String,     // 例如 "en" / "ja" / "auto"
     pub target_lang: String,   // 例如 "zh-CN"
     #[serde(default)]
@@ -33,7 +33,39 @@ pub struct InstallConfig {
     #[serde(default)]
     pub cache_dir: String,     // 程序目录下的本地缓存池路径（例如 <UniLexRoot>\cache）
     #[serde(default)]
-    pub loader_mode: String,   // "auto" | "bepinex" | "reipatcher"
+    pub loader_mode: String,   // "auto" | "bepinex" | "reipatcher" | "melonmod"
+    #[serde(default = "default_true")]
+    pub force_ui_resizing: bool,
+    #[serde(default = "default_split_chars")]
+    pub force_split_chars: u32,
+    #[serde(default = "default_line_spacing")]
+    pub line_spacing_scale: String,
+    #[serde(default = "default_true")]
+    pub text_getter_compat: bool,
+    #[serde(default)]
+    pub custom_endpoint_url: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct GameIniConfig {
+    pub config_path: String,
+    pub endpoint: String,
+    pub from_lang: String,
+    pub target_lang: String,
+    pub fallback_tmp_font: String,
+    pub force_ui_resizing: bool,
+    pub force_split_chars: u32,
+    pub line_spacing_scale: String,
+    pub text_getter_compat: bool,
+    pub custom_endpoint_url: String,
+}
+
+fn default_split_chars() -> u32 {
+    28
+}
+
+fn default_line_spacing() -> String {
+    "0.85".to_string()
 }
 
 #[derive(Deserialize)]
@@ -430,7 +462,7 @@ fn write_translator_ini(ini_path: &Path, cfg: &InstallConfig, info: &GameInfo) -
     }
 
     let mut updates_map: Vec<(&str, &str, String)> = vec![
-        ("Service", "Endpoint", endpoint),
+        ("Service", "Endpoint", endpoint.clone()),
         ("General", "Language", cfg.target_lang.trim().to_string()),
         ("General", "FromLanguage", cfg.from_lang.trim().to_string()),
         ("TextFrameworks", "EnableUGUI", "True".to_string()),
@@ -438,20 +470,130 @@ fn write_translator_ini(ini_path: &Path, cfg: &InstallConfig, info: &GameInfo) -
         ("TextFrameworks", "EnableTextMeshPro", "True".to_string()),
         ("TextFrameworks", "EnableIMGUI", "True".to_string()),
         ("TextFrameworks", "EnableTextMesh", "True".to_string()),
+        ("Behaviour", "EnableUIResizing", "True".to_string()),
+        (
+            "Behaviour",
+            "ForceUIResizing",
+            if cfg.force_ui_resizing { "True" } else { "False" }.to_string(),
+        ),
+        (
+            "Behaviour",
+            "ForceSplitTextAfterCharacters",
+            cfg.force_split_chars.to_string(),
+        ),
+        (
+            "Behaviour",
+            "ResizeUILineSpacingScale",
+            cfg.line_spacing_scale.trim().to_string(),
+        ),
+        (
+            "Behaviour",
+            "TextGetterCompatibilityMode",
+            if cfg.text_getter_compat { "True" } else { "False" }.to_string(),
+        ),
     ];
 
     let tmp_font = cfg.fallback_tmp_font.trim();
     if !tmp_font.is_empty() || !ini_path.exists() {
         updates_map.push(("Behaviour", "FallbackFontTextMeshPro", tmp_font.to_string()));
     }
-    // 注意：Unity 4.x 不支持 Font.CreateDynamicFontFromOSFont，切勿写入 OverrideFont=Microsoft YaHei，否则会导致文本渲染与 ALT+0 面板异常
+    // 注意：Unity 4.x 不支持 Font.CreateDynamicFontFromOSFont，切勿写入 OverrideFont=Microsoft YaHei
     if is_legacy_unity {
         updates_map.push(("Behaviour", "OverrideFont", String::new()));
+    }
+
+    let custom_url = cfg.custom_endpoint_url.trim();
+    if !custom_url.is_empty() || endpoint == "CustomTranslate" {
+        updates_map.push(("Custom", "Url", custom_url.to_string()));
+        updates_map.push(("Custom", "EnableShortDelay", "True".to_string()));
+        updates_map.push(("Custom", "DisableSpamChecks", "True".to_string()));
     }
 
     let existing = fs::read_to_string(ini_path).unwrap_or_default();
     let merged = merge_ini_content(&existing, &updates_map);
     fs::write(ini_path, merged).map_err(|e| format!("写入配置文件失败: {}", e))
+}
+
+/// 仅更新游戏目录中的 AutoTranslator INI 配置（不重新下载/解压插件），保存后在游戏内按 ALT+R 热重载即可生效
+pub fn save_config_only(cfg: InstallConfig) -> Result<String, String> {
+    let info = detect_unity_game(&cfg.game_dir)?;
+    if info.backend == "NotUnity" {
+        return Err("未检测到 Unity 游戏特征文件".into());
+    }
+
+    let game_root = Path::new(&cfg.game_dir);
+    let ini_path = if let Some(ref existing) = info.config_path {
+        Path::new(existing).to_path_buf()
+    } else if info.has_reipatcher || info.has_melonloader {
+        let dir = game_root.join("AutoTranslator");
+        fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
+        dir.join("Config.ini")
+    } else if info.has_bepinex {
+        let dir = game_root.join("BepInEx").join("config");
+        fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
+        dir.join("AutoTranslatorConfig.ini")
+    } else {
+        return Err("尚未在此游戏目录部署汉化插件，请先点击“一键部署 / 更新汉化”。".into());
+    };
+
+    write_translator_ini(&ini_path, &cfg, &info)?;
+    Ok(format!(
+        "配置已保存至: {}\n提示：若游戏正在运行，按 ALT + R 即可热重载生效！",
+        ini_path.display()
+    ))
+}
+
+/// 读取游戏已有 INI 配置用于回填界面
+pub fn read_game_config(game_dir: &str) -> Result<GameIniConfig, String> {
+    let info = detect_unity_game(game_dir)?;
+    let cfg_path = info
+        .config_path
+        .ok_or_else(|| "该游戏尚未生成 AutoTranslator 配置文件".to_string())?;
+    let raw = fs::read_to_string(&cfg_path).map_err(|e| format!("读取配置失败: {}", e))?;
+
+    let mut map: HashMap<(String, String), String> = HashMap::new();
+    let mut section = String::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            section = t[1..t.len() - 1].trim().to_lowercase();
+            continue;
+        }
+        if !t.is_empty() && !t.starts_with(';') && !t.starts_with('#') {
+            if let Some(eq) = t.find('=') {
+                let k = t[..eq].trim().to_lowercase();
+                let v = t[eq + 1..].trim().to_string();
+                map.insert((section.clone(), k), v);
+            }
+        }
+    }
+
+    let get = |sec: &str, key: &str, def: &str| -> String {
+        map.get(&(sec.to_lowercase(), key.to_lowercase()))
+            .cloned()
+            .unwrap_or_else(|| def.to_string())
+    };
+    let get_bool = |sec: &str, key: &str, def: bool| -> bool {
+        match map.get(&(sec.to_lowercase(), key.to_lowercase())) {
+            Some(v) => v.eq_ignore_ascii_case("true"),
+            None => def,
+        }
+    };
+
+    Ok(GameIniConfig {
+        config_path: cfg_path,
+        endpoint: get("Service", "Endpoint", "GoogleTranslateV2"),
+        from_lang: get("General", "FromLanguage", "ja"),
+        target_lang: get("General", "Language", "zh-CN"),
+        fallback_tmp_font: get("Behaviour", "FallbackFontTextMeshPro", ""),
+        force_ui_resizing: get_bool("Behaviour", "ForceUIResizing", true),
+        force_split_chars: get("Behaviour", "ForceSplitTextAfterCharacters", "28")
+            .parse::<u32>()
+            .unwrap_or(28),
+        line_spacing_scale: get("Behaviour", "ResizeUILineSpacingScale", "0.85"),
+        text_getter_compat: get_bool("Behaviour", "TextGetterCompatibilityMode", true),
+        custom_endpoint_url: get("Custom", "Url", ""),
+    })
 }
 
 fn install_package(

@@ -18,7 +18,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 官方自适应标题栏 (随系统浅色/深色自动切换，Mica 材质贯通) -->
+        <!-- 官方自适应标题栏 (Mica 材质贯通，随浅色/深色自动同步) -->
         <Grid x:Name="AppTitleBar"
               Grid.Row="0"
               Background="Transparent"
@@ -26,39 +26,38 @@
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Image x:Name="TitleBarIcon" Width="20" Height="20" />
                 <TextBlock Text="UniLex" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <TextBlock Text="译典" FontSize="12" Opacity="0.65" VerticalAlignment="Center" />
-                <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                        CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
-                    <TextBlock x:Name="VersionBadge" Text="v1.1.0" FontSize="11" Opacity="0.78" />
+                <TextBlock Text="译典" FontSize="12" Opacity="0.62" VerticalAlignment="Center" />
+                <Border Background="#243B82F6" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
+                    <TextBlock x:Name="VersionBadge" Text="v1.4.0" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA" />
                 </Border>
             </StackPanel>
         </Grid>
 
-        <!-- 官方自适应侧边栏导航 (宽屏展开 / 窄屏自动折叠) -->
+        <!-- 官方自适应侧边栏导航 -->
         <NavigationView x:Name="MainNav"
                         Grid.Row="1"
                         PaneDisplayMode="Auto"
-                        OpenPaneLength="200"
+                        OpenPaneLength="208"
                         CompactPaneLength="48"
                         IsBackButtonVisible="Collapsed"
                         IsSettingsVisible="False"
                         SelectionChanged="MainNav_SelectionChanged">
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="NavDeployItem" Tag="deploy" Content="汉化部署" IsSelected="True">
+                <NavigationViewItem x:Name="NavDeployItem" Tag="deploy" Content="汉化工作台" IsSelected="True">
                     <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Download" />
+                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE7FC;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavCacheItem" Tag="cache" Content="缓存与游戏库">
                     <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Library" />
+                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8F1;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
                 <NavigationViewItem x:Name="NavSettingsItem" Tag="settings" Content="设置与关于">
                     <NavigationViewItem.Icon>
-                        <SymbolIcon Symbol="Setting" />
+                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE713;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
@@ -86,47 +85,58 @@
                     </InfoBar.ActionButton>
                     <InfoBar.Content>
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
-                            <Button x:Name="ApplyAppUpdateMirrorBtn"
-                                    Content="使用加速镜像更新 (ghfast.top)"
-                                    Click="ApplyAppUpdateMirror_Click" />
-                            <Button x:Name="OpenReleaseBtn"
-                                    Content="在浏览器中下载"
-                                    Click="OpenReleasePage_Click" />
+                            <Button x:Name="ApplyAppUpdateMirrorBtn" Click="ApplyAppUpdateMirror_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE774;" FontSize="13" />
+                                    <TextBlock Text="加速镜像更新 (ghfast.top)" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="OpenReleaseBtn" Click="OpenReleasePage_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8A7;" FontSize="13" />
+                                    <TextBlock Text="在浏览器中下载" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                     </InfoBar.Content>
                 </InfoBar>
 
-                <!-- 全局实时下载/部署进度条（所有页面顶部可见，带实时速率、百分比与取消按钮） -->
+                <!-- 全局实时下载/部署进度条 -->
                 <Border x:Name="TaskProgressBanner"
                         Grid.Row="1"
                         Margin="24,8,24,0"
-                        Padding="14,10"
+                        Padding="14,12"
                         CornerRadius="8"
                         Visibility="Collapsed"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1">
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="8">
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Border Width="32" Height="32" CornerRadius="8" Background="#243B82F6" VerticalAlignment="Center">
+                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE896;" FontSize="15" Foreground="#60A5FA" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                 <TextBlock x:Name="TaskStageText" Text="正在处理..." FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                 <TextBlock x:Name="TaskStatsText" Text="" FontSize="12" Opacity="0.72" />
                             </StackPanel>
-                            <Button x:Name="CancelTaskBtn"
-                                    Grid.Column="1"
-                                    Content="取消"
-                                    VerticalAlignment="Center"
-                                    Click="CancelTask_Click" />
+                            <Button x:Name="CancelTaskBtn" Grid.Column="2" VerticalAlignment="Center" Click="CancelTask_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE711;" FontSize="12" />
+                                    <TextBlock Text="取消" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
                         <ProgressBar x:Name="TaskProgressBar" Minimum="0" Maximum="100" Value="0" IsIndeterminate="True" />
                     </StackPanel>
                 </Border>
 
-                <!-- ==================== 页面 1：汉化部署 ==================== -->
+                <!-- ==================== 页面 1：汉化工作台 ==================== -->
                 <ScrollViewer x:Name="DeployPage"
                               Grid.Row="2"
                               Padding="24,16,24,24"
@@ -135,16 +145,30 @@
                               VerticalScrollBarVisibility="Auto"
                               Visibility="Visible">
                     <StackPanel Spacing="16" HorizontalAlignment="Stretch">
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="Unity 游戏汉化部署" Style="{ThemeResource SubtitleTextBlockStyle}" />
-                            <TextBlock Text="直接把游戏文件夹或主 .exe 拖进窗口，即可自动识别 Mono/IL2CPP 与架构并一键部署"
-                                       Style="{ThemeResource CaptionTextBlockStyle}" Opacity="0.7" />
-                        </StackPanel>
+                        <!-- 页面标题 -->
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Unity 汉化工作台" Style="{ThemeResource TitleTextBlockStyle}" FontSize="24" />
+                                <TextBlock Text="拖入游戏目录或 .exe，自动识别引擎、架构与最佳加载器，一键完成省心配置"
+                                           Style="{ThemeResource CaptionTextBlockStyle}" Opacity="0.7" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Border Grid.Column="1" VerticalAlignment="Center" CornerRadius="16"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}" Padding="12,6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE896;" FontSize="13" Opacity="0.75" />
+                                    <TextBlock Text="支持直接拖放文件夹" FontSize="12" Opacity="0.8" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
 
                         <!-- 响应式双栏/单栏容器 -->
                         <Grid x:Name="DeployLayoutGrid" ColumnSpacing="16" RowSpacing="16">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="LeftColDef" Width="1.25*" />
+                                <ColumnDefinition x:Name="LeftColDef" Width="1.2*" />
                                 <ColumnDefinition x:Name="RightColDef" Width="*" />
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
@@ -152,23 +176,25 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <!-- 左栏：游戏选择 + 可视化引擎状态 + 日志 -->
+                            <!-- 左栏：游戏目录 + 4 块彩色图标状态卡 + 快捷操作 + 日志 -->
                             <StackPanel x:Name="DeployLeftColumn" Grid.Column="0" Grid.Row="0" Spacing="16">
-                                <!-- 目标游戏卡片 -->
+                                <!-- 目标游戏目录卡 -->
                                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="1" CornerRadius="8" Padding="16">
-                                    <StackPanel Spacing="12">
-                                        <Grid>
-                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                <SymbolIcon Symbol="Folder" />
-                                                <TextBlock Text="目标游戏目录" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                    <StackPanel Spacing="14">
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="36" Height="36" CornerRadius="8" Background="#243B82F6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" FontSize="16" Foreground="#60A5FA" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock Text="目标 Unity 游戏" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock Text="支持自动回读已有 AutoTranslator 配置文件" FontSize="12" Opacity="0.65" />
                                             </StackPanel>
-                                            <TextBlock Text="支持直接拖放文件夹或 .exe"
-                                                       HorizontalAlignment="Right"
-                                                       VerticalAlignment="Center"
-                                                       Style="{ThemeResource CaptionTextBlockStyle}"
-                                                       Opacity="0.6" />
                                         </Grid>
 
                                         <Grid ColumnSpacing="8">
@@ -178,14 +204,24 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBox x:Name="GameDirBox"
-                                                     PlaceholderText="选择、粘贴或拖入 Unity 游戏根目录..."
+                                                     PlaceholderText="选择、粘贴或直接拖入游戏根目录..."
                                                      KeyDown="GameDirBox_KeyDown" />
-                                            <Button x:Name="PickFolderBtn" Grid.Column="1" Content="浏览" Click="PickFolder_Click" />
-                                            <Button x:Name="DetectBtn" Grid.Column="2" Content="检测" Click="Detect_Click" />
+                                            <Button x:Name="PickFolderBtn" Grid.Column="1" Click="PickFolder_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE838;" FontSize="14" />
+                                                    <TextBlock Text="浏览" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="DetectBtn" Grid.Column="2" Click="Detect_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE721;" FontSize="14" />
+                                                    <TextBlock Text="检测" />
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
 
-                                        <!-- 4 个可视化状态指标卡 -->
-                                        <Grid ColumnSpacing="8" RowSpacing="8">
+                                        <!-- 4 块带 Fluent 图标徽章的状态指标卡 -->
+                                        <Grid ColumnSpacing="10" RowSpacing="10">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
@@ -195,101 +231,174 @@
                                                 <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
 
-                                            <!-- 引擎后端 -->
+                                            <!-- 卡片 1：Unity 引擎与后端 -->
                                             <Border Grid.Column="0" Grid.Row="0"
                                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                    CornerRadius="6" Padding="12,10">
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock Text="Unity 后端" FontSize="11" Opacity="0.65" />
-                                                    <TextBlock x:Name="StatBackendText" Text="待检测" FontSize="15" FontWeight="SemiBold" />
-                                                </StackPanel>
+                                                    CornerRadius="8" Padding="12">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="34" Height="34" CornerRadius="8" Background="#243B82F6" VerticalAlignment="Center">
+                                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE7FC;" FontSize="15" Foreground="#60A5FA" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="Unity 引擎 / 后端" FontSize="11" Opacity="0.65" />
+                                                        <TextBlock x:Name="StatBackendText" Text="待检测" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Grid>
                                             </Border>
 
-                                            <!-- 程序架构 -->
+                                            <!-- 卡片 2：架构与主程序 -->
                                             <Border Grid.Column="1" Grid.Row="0"
                                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                    CornerRadius="6" Padding="12,10">
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock Text="主程序 / 架构" FontSize="11" Opacity="0.65" />
-                                                    <TextBlock x:Name="StatArchText" Text="待检测" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
+                                                    CornerRadius="8" Padding="12">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="34" Height="34" CornerRadius="8" Background="#2406B6D4" VerticalAlignment="Center">
+                                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE950;" FontSize="15" Foreground="#22D3EE" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="架构 / 主程序" FontSize="11" Opacity="0.65" />
+                                                        <TextBlock x:Name="StatArchText" Text="待检测" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Grid>
                                             </Border>
 
-                                            <!-- 加载器状态 -->
+                                            <!-- 卡片 3：注入加载器 -->
                                             <Border Grid.Column="0" Grid.Row="1"
                                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                    CornerRadius="6" Padding="12,10">
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock Text="加载器 (BepInEx / ReiPatcher)" FontSize="11" Opacity="0.65" />
-                                                    <TextBlock x:Name="StatBepInExText" Text="待检测" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
+                                                    CornerRadius="8" Padding="12">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="StatLoaderBadge" Width="34" Height="34" CornerRadius="8" Background="#24F59E0B" VerticalAlignment="Center">
+                                                        <FontIcon x:Name="StatLoaderIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xEA86;" FontSize="15" Foreground="#FBBF24" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="加载器状态" FontSize="11" Opacity="0.65" />
+                                                        <TextBlock x:Name="StatBepInExText" Text="待检测" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Grid>
                                             </Border>
 
-                                            <!-- XUnity 状态 -->
+                                            <!-- 卡片 4：汉化插件 & 字体 -->
                                             <Border Grid.Column="1" Grid.Row="1"
                                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                    CornerRadius="6" Padding="12,10">
-                                                <StackPanel Spacing="2">
-                                                    <TextBlock Text="翻译插件 (XUnity)" FontSize="11" Opacity="0.65" />
-                                                    <TextBlock x:Name="StatXUnityText" Text="待检测" FontSize="15" FontWeight="SemiBold" />
-                                                </StackPanel>
+                                                    CornerRadius="8" Padding="12">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="StatXUnityBadge" Width="34" Height="34" CornerRadius="8" Background="#248B5CF6" VerticalAlignment="Center">
+                                                        <FontIcon x:Name="StatXUnityIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8C1;" FontSize="15" Foreground="#A78BFA" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="XUnity / 字体组件" FontSize="11" Opacity="0.65" />
+                                                        <TextBlock x:Name="StatXUnityText" Text="待检测" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Grid>
                                             </Border>
                                         </Grid>
 
                                         <InfoBar x:Name="DetectBar" IsOpen="False" IsClosable="False" />
 
-                                        <!-- 快捷操作 -->
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Button x:Name="LaunchGameBtn" IsEnabled="False" Click="LaunchGame_Click">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <SymbolIcon Symbol="Play" />
+                                        <!-- 快捷操作工具条 -->
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="LaunchGameBtn" Grid.Column="0" HorizontalAlignment="Stretch" IsEnabled="False" Click="LaunchGame_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE768;" FontSize="13" />
                                                     <TextBlock Text="启动游戏" />
                                                 </StackPanel>
                                             </Button>
-                                            <Button x:Name="OpenGameDirBtn" Content="游戏目录" IsEnabled="False" Click="OpenGameDir_Click" />
-                                            <Button x:Name="OpenConfigBtn" Content="编辑配置" IsEnabled="False" Click="OpenConfig_Click" />
-                                            <Button x:Name="OpenTransDirBtn" Content="译文目录" IsEnabled="False" Click="OpenTransDir_Click" />
-                                        </StackPanel>
+                                            <Button x:Name="OpenGameDirBtn" Grid.Column="1" HorizontalAlignment="Stretch" IsEnabled="False" Click="OpenGameDir_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE838;" FontSize="13" />
+                                                    <TextBlock Text="游戏目录" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="OpenConfigBtn" Grid.Column="2" HorizontalAlignment="Stretch" IsEnabled="False" Click="OpenConfig_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE70F;" FontSize="13" />
+                                                    <TextBlock Text="打开 INI" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="OpenTransDirBtn" Grid.Column="3" HorizontalAlignment="Stretch" IsEnabled="False" Click="OpenTransDir_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8A5;" FontSize="13" />
+                                                    <TextBlock Text="译文目录" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
 
-                                <!-- 运行日志卡片 -->
-                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                        BorderThickness="1" CornerRadius="8" Padding="16">
-                                    <StackPanel Spacing="8">
-                                        <Grid>
-                                            <TextBlock Text="运行日志" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                            <Button Content="清空日志" HorizontalAlignment="Right" Padding="10,4" FontSize="12" Click="ClearLog_Click" />
+                                <!-- 运行日志 Expander -->
+                                <Expander IsExpanded="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                    <Expander.Header>
+                                        <Grid ColumnSpacing="10" Padding="0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE756;" FontSize="16" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="运行状态与操作日志" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                            <Button Grid.Column="2" Content="清空" Padding="10,3" FontSize="12" Click="ClearLog_Click" />
                                         </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Spacing="8">
                                         <ProgressBar x:Name="WorkProgress" IsIndeterminate="True" Visibility="Collapsed" />
                                         <TextBox x:Name="LogBox"
                                                  IsReadOnly="True"
                                                  AcceptsReturn="True"
                                                  TextWrapping="Wrap"
-                                                 MinHeight="130"
-                                                 MaxHeight="240"
+                                                 MinHeight="120"
+                                                 MaxHeight="220"
                                                  BorderThickness="0"
                                                  Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                  CornerRadius="6"
                                                  Padding="10"
                                                  FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
                                                  FontSize="12"
-                                                 PlaceholderText="准备就绪。选择或拖入 Unity 游戏目录后开始检测。" />
+                                                 PlaceholderText="准备就绪。选择或拖入 Unity 游戏根目录即可开始自动分析。" />
                                     </StackPanel>
-                                </Border>
+                                </Expander>
                             </StackPanel>
 
-                            <!-- 右栏：汉化参数配置与一键执行 -->
-                            <StackPanel x:Name="DeployRightColumn" Grid.Column="1" Grid.Row="0" Spacing="16">
+                            <!-- 右栏：省心配置 + 高级排版 Expander + 执行按钮 -->
+                            <StackPanel x:Name="DeployRightColumn" Grid.Column="1" Grid.Row="0" Spacing="12">
+                                <!-- 核心部署设置卡片 -->
                                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="1" CornerRadius="8" Padding="16">
                                     <StackPanel Spacing="12">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <SymbolIcon Symbol="Edit" />
-                                            <TextBlock Text="汉化与下载设置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                        </StackPanel>
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="36" Height="36" CornerRadius="8" Background="#2410B981">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8C1;" FontSize="16" Foreground="#34D399" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock Text="翻译与加载器配置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock Text="已预配省心默认值，新手可直接一键部署" FontSize="12" Opacity="0.65" />
+                                            </StackPanel>
+                                        </Grid>
 
                                         <ComboBox x:Name="LoaderModeBox" Header="注入加载器模式" SelectedIndex="0" HorizontalAlignment="Stretch">
                                             <x:String>自动选择（推荐：按引擎与现有框架智能匹配）</x:String>
@@ -305,8 +414,9 @@
                                             <x:String>DeepLTranslate</x:String>
                                             <x:String>PapagoTranslate</x:String>
                                             <x:String>BaiduTranslate</x:String>
+                                            <x:String>CustomTranslate</x:String>
                                         </ComboBox>
-                                        <TextBlock Text="有代理推荐 GoogleTranslateV2 / DeepLTranslate；直连可先试 BingTranslate"
+                                        <TextBlock Text="Unity 4.x 自动升级兼容通道；追求毫秒级速度与高质量可在下方高级项配置 CustomTranslate 接 AI/本地桥接"
                                                    Style="{ThemeResource CaptionTextBlockStyle}" Opacity="0.65" TextWrapping="Wrap" Margin="0,-6,0,0" />
 
                                         <Grid ColumnSpacing="10">
@@ -314,7 +424,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <ComboBox x:Name="FromLangBox" Header="游戏原文语言" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                            <ComboBox x:Name="FromLangBox" Header="游戏原文语言" SelectedIndex="1" HorizontalAlignment="Stretch">
                                                 <x:String>en</x:String>
                                                 <x:String>ja</x:String>
                                                 <x:String>ko</x:String>
@@ -329,42 +439,134 @@
                                         <StackPanel Spacing="6">
                                             <TextBox x:Name="MirrorBox"
                                                      Header="GitHub 下载加速镜像（可选）"
-                                                     PlaceholderText="留空直连，或点击下方快速填入" />
+                                                     PlaceholderText="开代理留空即可；无代理可点下方预设" />
                                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <Button Content="直连" Padding="8,2" FontSize="11" Click="MirrorPresetDirect_Click" />
+                                                <Button Content="直连 / 系统代理" Padding="8,2" FontSize="11" Click="MirrorPresetDirect_Click" />
                                                 <Button Content="ghfast.top" Padding="8,2" FontSize="11" Click="MirrorPresetGhfast_Click" />
                                                 <Button Content="gh-proxy.com" Padding="8,2" FontSize="11" Click="MirrorPresetGhproxy_Click" />
                                             </StackPanel>
                                         </StackPanel>
 
+                                        <!-- 本地缓存命中提示条 -->
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                CornerRadius="8" Padding="12,10">
+                                            <Grid ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xF012;" FontSize="16" Foreground="#60A5FA" VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" Spacing="2">
+                                                    <TextBlock x:Name="DeployCacheSummaryText"
+                                                               Text="本地缓存池 (.\cache): 正在读取..."
+                                                               FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <TextBlock Text="同版本只下一次，二次部署秒装（全存程序目录，不写 C 盘）"
+                                                               FontSize="11" Opacity="0.68" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 高级排版防溢出与 AI 接口 Expander（默认折叠，已配省心默认） -->
+                                <Expander x:Name="AdvancedExpander" IsExpanded="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                    <Expander.Header>
+                                        <Grid ColumnSpacing="10" Padding="0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE9E9;" FontSize="16" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="1">
+                                                <TextBlock Text="排版防溢出与高级捕获" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                                <TextBlock x:Name="AdvancedSummaryText"
+                                                           Text="已启省心默认：自动换行 · 28字断行 · 行距 0.85 · 增强捕获"
+                                                           FontSize="11" Opacity="0.68" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+                                    <StackPanel Spacing="12">
+                                        <!-- 一键场景预设 -->
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="一键场景预设" FontSize="12" Opacity="0.72" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <Button Content="省心默认" Padding="10,4" FontSize="12" Click="PresetSmartDefault_Click" />
+                                                <Button Content="视觉小说 / Galgame" Padding="10,4" FontSize="12" Click="PresetVisualNovel_Click" />
+                                                <Button Content="3D / RPG 通用" Padding="10,4" FontSize="12" Click="PresetAction3D_Click" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <ToggleSwitch x:Name="ForceWrapToggle"
+                                                      Header="强制文本框自动换行与自适应 (ForceUIResizing)"
+                                                      IsOn="True"
+                                                      OnContent="已开启（推荐）"
+                                                      OffContent="关闭"
+                                                      Toggled="AdvancedSetting_Changed" />
+
+                                        <Grid ColumnSpacing="10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <NumberBox x:Name="SplitCharsBox"
+                                                       Header="自动断行字数 (0=不强制)"
+                                                       Value="28"
+                                                       Minimum="0"
+                                                       Maximum="120"
+                                                       SmallChange="2"
+                                                       SpinButtonPlacementMode="Inline"
+                                                       ValueChanged="SplitCharsBox_ValueChanged" />
+                                            <TextBox x:Name="LineSpacingBox"
+                                                     Grid.Column="1"
+                                                     Header="多行行距缩放"
+                                                     Text="0.85"
+                                                     PlaceholderText="如 0.85 或留空"
+                                                     TextChanged="LineSpacingBox_TextChanged" />
+                                        </Grid>
+
+                                        <ToggleSwitch x:Name="TextGetterCompatToggle"
+                                                      Header="增强 UI / 设置界面文本捕获 (TextGetterCompat)"
+                                                      IsOn="True"
+                                                      OnContent="已开启（推荐）"
+                                                      OffContent="关闭"
+                                                      Toggled="AdvancedSetting_Changed" />
+
                                         <TextBox x:Name="FontBox"
                                                  Header="TMP 回退中文字体名（防方块字，可选）"
                                                  PlaceholderText="例如 arialuni_sdf_u2019" />
 
+                                        <TextBox x:Name="CustomUrlBox"
+                                                 Header="自定义 AI / 本地桥接 URL (CustomTranslate，低延迟)"
+                                                 PlaceholderText="例如 http://127.0.0.1:8080/translate" />
+
                                         <CheckBox x:Name="ForceReinstallCheck"
-                                                  Content="已装 BepInEx 时强制重新覆盖框架" />
+                                                  Content="即使已装 BepInEx，也强制重新覆盖框架文件" />
+                                    </StackPanel>
+                                </Expander>
 
-                                        <!-- 本地缓存命中提示条 -->
-                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                CornerRadius="6" Padding="10,8">
-                                            <StackPanel Spacing="2">
-                                                <TextBlock x:Name="DeployCacheSummaryText"
-                                                           Text="本地缓存池 (.\cache): 正在读取..."
-                                                           FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Text="同版本插件只下载一次，二次部署自动命中本地秒装（不写入 C 盘）"
-                                                           FontSize="11" Opacity="0.68" TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </Border>
-
-                                        <!-- 核心执行按钮 -->
+                                <!-- 核心操作按钮区 -->
+                                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="16">
+                                    <StackPanel Spacing="10">
                                         <Button x:Name="InstallBtn"
                                                 HorizontalAlignment="Stretch"
                                                 Style="{ThemeResource AccentButtonStyle}"
-                                                Padding="16,10"
+                                                Padding="16,11"
                                                 Click="Install_Click">
                                             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                                <SymbolIcon Symbol="Download" />
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE896;" FontSize="15" />
                                                 <TextBlock Text="一键部署 / 更新汉化" FontWeight="SemiBold" />
+                                            </StackPanel>
+                                        </Button>
+
+                                        <Button x:Name="SaveConfigOnlyBtn"
+                                                HorizontalAlignment="Stretch"
+                                                Padding="14,8"
+                                                Click="SaveConfigOnly_Click">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74E;" FontSize="14" />
+                                                <TextBlock Text="仅保存配置到游戏（不重新下载，进游戏 ALT+R 生效）" FontSize="12" />
                                             </StackPanel>
                                         </Button>
 
@@ -373,15 +575,18 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <Button x:Name="CheckPluginUpdateBtn"
-                                                    HorizontalAlignment="Stretch"
-                                                    Content="查询插件最新版"
-                                                    Click="CheckPluginUpdate_Click" />
-                                            <Button x:Name="UninstallBtn"
-                                                    Grid.Column="1"
-                                                    HorizontalAlignment="Stretch"
-                                                    Content="卸载还原"
-                                                    Click="Uninstall_Click" />
+                                            <Button x:Name="CheckPluginUpdateBtn" HorizontalAlignment="Stretch" Click="CheckPluginUpdate_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72C;" FontSize="13" />
+                                                    <TextBlock Text="查插件最新版" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="UninstallBtn" Grid.Column="1" HorizontalAlignment="Stretch" Click="Uninstall_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74D;" FontSize="13" />
+                                                    <TextBlock Text="卸载还原" />
+                                                </StackPanel>
+                                            </Button>
                                         </Grid>
                                     </StackPanel>
                                 </Border>
@@ -400,10 +605,70 @@
                               Visibility="Collapsed">
                     <StackPanel Spacing="16" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="2">
-                            <TextBlock Text="本地缓存与已管理游戏" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="缓存与游戏库" Style="{ThemeResource TitleTextBlockStyle}" FontSize="24" />
                             <TextBlock Text="所有缓存包与记录均保存在 UniLex 程序目录内（.\cache 与 .\data），绿色便携不污染系统盘"
                                        Style="{ThemeResource CaptionTextBlockStyle}" Opacity="0.7" TextWrapping="Wrap" />
                         </StackPanel>
+
+                        <!-- 顶部 3 联 KPI 统计卡片 -->
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8" Background="#243B82F6">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xF012;" FontSize="17" Foreground="#60A5FA" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="已缓存插件包" FontSize="11" Opacity="0.65" />
+                                        <TextBlock x:Name="KpiCacheCount" Text="0 个" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8" Background="#2406B6D4">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xEDA2;" FontSize="17" Foreground="#22D3EE" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="本地缓存占用" FontSize="11" Opacity="0.65" />
+                                        <TextBlock x:Name="KpiCacheSize" Text="0 KB" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="38" Height="38" CornerRadius="8" Background="#2410B981">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE7FC;" FontSize="17" Foreground="#34D399" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="已管理 Unity 游戏" FontSize="11" Opacity="0.65" />
+                                        <TextBlock x:Name="KpiGameCount" Text="0 款" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
 
                         <!-- 本地缓存池卡片 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -420,13 +685,26 @@
                                         <TextBlock x:Name="CachePathText" FontSize="12" Opacity="0.68" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <Button x:Name="RefreshCacheBtn" Content="刷新" Click="RefreshCache_Click" />
-                                        <Button x:Name="OpenCacheDirBtn" Content="打开缓存目录" Click="OpenCacheDir_Click" />
-                                        <Button x:Name="ClearCacheBtn" Content="清空缓存" Click="ClearCache_Click" />
+                                        <Button x:Name="RefreshCacheBtn" Click="RefreshCache_Click">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72C;" FontSize="13" />
+                                                <TextBlock Text="刷新" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="OpenCacheDirBtn" Click="OpenCacheDir_Click">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE838;" FontSize="13" />
+                                                <TextBlock Text="打开目录" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ClearCacheBtn" Click="ClearCache_Click">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74D;" FontSize="13" />
+                                                <TextBlock Text="清空缓存" />
+                                            </StackPanel>
+                                        </Button>
                                     </StackPanel>
                                 </Grid>
-
-                                <TextBlock x:Name="CacheStatsText" FontSize="13" FontWeight="SemiBold" />
 
                                 <StackPanel x:Name="CacheFilesList" Spacing="6" />
                             </StackPanel>
@@ -444,10 +722,15 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
                                         <TextBlock Text="最近管理的 Unity 游戏" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="点击“载入”可快速切回该游戏进行部署、打开译文或卸载"
+                                        <TextBlock Text="点击“载入”可快速切回该游戏并自动回读其汉化配置"
                                                    FontSize="12" Opacity="0.68" TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <Button Grid.Column="1" Content="清空列表" VerticalAlignment="Center" Click="ClearGamesHistory_Click" />
+                                    <Button Grid.Column="1" VerticalAlignment="Center" Click="ClearGamesHistory_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE74D;" FontSize="13" />
+                                            <TextBlock Text="清空列表" />
+                                        </StackPanel>
+                                    </Button>
                                 </Grid>
 
                                 <StackPanel x:Name="GamesHistoryList" Spacing="8" />
@@ -464,23 +747,27 @@
                               HorizontalScrollBarVisibility="Disabled"
                               VerticalScrollBarVisibility="Auto"
                               Visibility="Collapsed">
-                    <StackPanel Spacing="16" HorizontalAlignment="Stretch">
-                        <TextBlock Text="设置与关于" Style="{ThemeResource SubtitleTextBlockStyle}" />
+                    <StackPanel Spacing="14" HorizontalAlignment="Stretch">
+                        <TextBlock Text="设置与关于" Style="{ThemeResource TitleTextBlockStyle}" FontSize="24" />
 
-                        <!-- 外观设置 -->
+                        <!-- Windows 11 设置风格卡片：外观主题 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="16">
-                            <Grid ColumnSpacing="16">
+                            <Grid ColumnSpacing="14">
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="应用主题" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                <Border Width="36" Height="36" CornerRadius="8" Background="#248B5CF6" VerticalAlignment="Center">
+                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE790;" FontSize="16" Foreground="#A78BFA" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="应用外观主题" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                     <TextBlock Text="自动同步 Mica 背景与原生窗口标题栏配色" FontSize="12" Opacity="0.68" />
                                 </StackPanel>
-                                <ComboBox x:Name="ThemeBox" Grid.Column="1" Width="160" SelectionChanged="ThemeBox_SelectionChanged">
+                                <ComboBox x:Name="ThemeBox" Grid.Column="2" Width="150" SelectionChanged="ThemeBox_SelectionChanged">
                                     <x:String>跟随系统</x:String>
                                     <x:String>浅色</x:String>
                                     <x:String>深色</x:String>
@@ -488,43 +775,93 @@
                             </Grid>
                         </Border>
 
-                        <!-- 游戏内快捷键速查 -->
-                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1" CornerRadius="8" Padding="16">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="XUnity.AutoTranslator 游戏内快捷键" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="• ALT + 0 ：呼出或隐藏插件实时控制面板" FontSize="13" />
-                                <TextBlock Text="• ALT + T ：一键切换原文 / 译文对照" FontSize="13" />
-                                <TextBlock Text="• ALT + R ：手动修改译文文件后立即热重载" FontSize="13" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- 关于与更新 -->
+                        <!-- 实体键帽风格：游戏内快捷键速查 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="16">
                             <StackPanel Spacing="12">
-                                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                                    <Image x:Name="AboutIcon" Width="44" Height="44" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Border Width="36" Height="36" CornerRadius="8" Background="#2406B6D4">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE765;" FontSize="16" Foreground="#22D3EE" />
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="XUnity.AutoTranslator 游戏内快捷键" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="在 UniLex 点“仅保存配置”后，回到游戏按 ALT + R 即可热重载生效" FontSize="12" Opacity="0.65" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2">
+                                            <TextBlock Text="ALT" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Text="+" VerticalAlignment="Center" Opacity="0.6" />
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2">
+                                            <TextBlock Text="0" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Text="呼出或隐藏游戏内实时翻译控制面板" VerticalAlignment="Center" FontSize="13" Margin="4,0,0,0" />
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2">
+                                            <TextBlock Text="ALT" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Text="+" VerticalAlignment="Center" Opacity="0.6" />
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2">
+                                            <TextBlock Text="T" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Text="一键切换原文 / 译文对照" VerticalAlignment="Center" FontSize="13" Margin="4,0,0,0" />
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2">
+                                            <TextBlock Text="ALT" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Text="+" VerticalAlignment="Center" Opacity="0.6" />
+                                        <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="8,2">
+                                            <TextBlock Text="R" FontSize="12" FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Text="修改 Config.ini 或人工润色译文后立即热重载" VerticalAlignment="Center" FontSize="13" Margin="4,0,0,0" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 关于与软件更新卡片 -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="16">
+                            <StackPanel Spacing="14">
+                                <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                                    <Image x:Name="AboutIcon" Width="48" Height="48" />
                                     <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AboutTitleText" Text="UniLex · 译典 v1.1.0" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                        <TextBlock Text="WinUI 3 (.NET 8) + Rust 原生内核 · 绿色轻量 Unity 汉化部署工具"
+                                        <TextBlock x:Name="AboutTitleText" Text="UniLex · 译典 v1.4.0" Style="{ThemeResource SubtitleTextBlockStyle}" FontSize="18" />
+                                        <TextBlock Text="WinUI 3 (.NET 8) + Rust 原生内核 · 全自动 Unity 游戏汉化部署工具"
                                                    FontSize="12" Opacity="0.7" />
                                     </StackPanel>
                                 </StackPanel>
 
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <Button x:Name="CheckAppUpdateBtn" Content="检查软件更新" Style="{ThemeResource AccentButtonStyle}" Click="CheckAppUpdate_Click" />
-                                    <Button Content="打开程序目录" Click="OpenAppRoot_Click" />
-                                    <HyperlinkButton Content="GitHub 仓库" NavigateUri="https://github.com/IASUI/UniLex" />
+                                    <Button x:Name="CheckAppUpdateBtn" Style="{ThemeResource AccentButtonStyle}" Click="CheckAppUpdate_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE895;" FontSize="14" />
+                                            <TextBlock Text="检查软件更新" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Click="OpenAppRoot_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE838;" FontSize="14" />
+                                            <TextBlock Text="打开程序目录" />
+                                        </StackPanel>
+                                    </Button>
+                                    <HyperlinkButton Content="GitHub 仓库与更新日志" NavigateUri="https://github.com/IASUI/UniLex/releases" />
                                 </StackPanel>
 
                                 <TextBlock x:Name="AppUpdateStatusText"
                                            FontSize="12"
                                            Opacity="0.78"
                                            TextWrapping="Wrap"
-                                           Text="点击「检查软件更新」将直接通过无 API 限流通道检测最新版本。" />
+                                           Text="已启用无 GitHub API 限流通道与系统代理自动适配，点击上方即可检测新版。" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

@@ -1,5 +1,16 @@
 # 更新日志 (Changelog)
 
+## v1.4.0
+
+### WinUI 3 Fluent Design 视觉与可读性全面升级
+- **Segoe Fluent Icons 图标与语义徽章体系**：工作台 4 块引擎状态卡、缓存页顶部 3 联 KPI 仪表盘、所有导航项与操作按钮全面引入原生 Segoe Fluent Icons 与彩色图标徽章（安装状态自动切换绿/琥珀语义色）。
+- **原生 WinUI 3 `Expander` 与彩色状态胶囊**：使用原生平滑折叠 `Expander` 收纳高级排版与运行日志；游戏库卡片升级为彩色 `Mono` / `IL2CPP` / `x64` / `已汉化` 状态胶囊；设置页新增实体键帽风格快捷键速查卡（`ALT+0`、`ALT+T`、`ALT+R`）。
+
+### 省心默认排版配置与毫秒级「仅保存配置」
+- **图形化 XUnity 排版微调 + 一键场景预设**：内置「省心默认」「视觉小说 / Galgame」「3D / RPG 通用」预设，默认开启 `ForceUIResizing=True`、`ForceSplitTextAfterCharacters=28`、`ResizeUILineSpacingScale=0.85` 与 `TextGetterCompatibilityMode=True`，开箱解决中文不换行与溢出问题。
+- **自动回读配置与「仅保存配置」**：识别已汉化游戏时自动回读现有 `Config.ini` 填充界面；调完参数点击「仅保存配置」毫秒级写入游戏目录（无需重新下载），进游戏按 `ALT+R` 立即热重载生效。
+- **自定义 AI / 桥接低延迟通道**：新增 `CustomTranslate` 选项与自定义 URL 输入框，配置后自动开启 `EnableShortDelay=True` 与 `DisableSpamChecks=True`，绕开免费接口限流与延迟。
+
 ## v1.3.0
 
 ### 全自动决策引擎升级
