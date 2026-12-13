@@ -1,15 +1,22 @@
 use crate::cache::{
     get_or_download_zip, load_releases_metadata, save_releases_metadata,
 };
-use crate::detector::detect_unity_game;
-use crate::github::{apply_mirror, build_download_client, check_github_updates};
+use crate::detector::{detect_unity_game, parse_unity_major, GameInfo};
+use crate::github::{apply_mirror, build_download_client, check_github_updates, UpdateInfo};
 use crate::progress::{self, download_bytes_with_progress};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use zip::ZipArchive;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[derive(Deserialize)]
 pub struct InstallConfig {
@@ -25,6 +32,8 @@ pub struct InstallConfig {
     pub force_reinstall_bepinex: bool,
     #[serde(default)]
     pub cache_dir: String,     // 程序目录下的本地缓存池路径（例如 <UniLexRoot>\cache）
+    #[serde(default)]
+    pub loader_mode: String,   // "auto" | "bepinex" | "reipatcher"
 }
 
 #[derive(Deserialize)]
@@ -47,13 +56,25 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
         return Err("未检测到 Unity 游戏特征文件（缺少 GameAssembly.dll 或 *_Data/Managed 目录）".into());
     }
 
+    // 决定最终使用的加载器（BepInEx 或 ReiPatcher）
+    let mode = cfg.loader_mode.trim().to_lowercase();
+    let use_reipatcher = match mode.as_str() {
+        "reipatcher" => {
+            if info.backend == "IL2CPP" {
+                return Err("IL2CPP 游戏不支持 ReiPatcher，请选择“自动选择”或“BepInEx”模式。".into());
+            }
+            true
+        }
+        "bepinex" => false,
+        _ => info.recommended_loader == "ReiPatcher",
+    };
+
     let cache_root_opt = if cfg.cache_dir.trim().is_empty() {
         None
     } else {
         Some(Path::new(cfg.cache_dir.trim()))
     };
 
-    // 获取最新 Release 信息；若成功则写入本地缓存，若断网/限流则尝试回退到本地离线元数据
     progress::check_cancelled()?;
     progress::report("正在获取 BepInEx 与 XUnity 版本信息...", 0, 0, 0);
     let mut offline_fallback_used = false;
@@ -76,6 +97,24 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
 
     let client = build_download_client()?;
     let game_root = Path::new(&cfg.game_dir);
+
+    if use_reipatcher {
+        return install_reipatcher_mode(
+            &cfg,
+            &info,
+            &updates,
+            &client,
+            cache_root_opt,
+            game_root,
+            offline_fallback_used,
+        );
+    }
+
+    // 切回 BepInEx 模式前，若目录存在冲突的 ReiPatcher，先自动清理并还原原版 UnityEngine.dll
+    if info.has_reipatcher {
+        progress::report("检测到旧版 ReiPatcher，正在清理以避免冲突...", 0, 0, 0);
+        let _ = remove_reipatcher_files(game_root, info.data_dir_name.as_deref());
+    }
 
     let mut steps_summary: Vec<String> = Vec::new();
 
@@ -149,24 +188,7 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
     let config_dir = game_root.join("BepInEx").join("config");
     fs::create_dir_all(&config_dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
     let ini_path = config_dir.join("AutoTranslatorConfig.ini");
-
-    let mut updates_map: Vec<(&str, &str, String)> = vec![
-        ("Service", "Endpoint", cfg.endpoint.trim().to_string()),
-        ("General", "Language", cfg.target_lang.trim().to_string()),
-        ("General", "FromLanguage", cfg.from_lang.trim().to_string()),
-        ("TextFrameworks", "EnableUGUI", "True".to_string()),
-        ("TextFrameworks", "EnableNGUI", "True".to_string()),
-        ("TextFrameworks", "EnableTextMeshPro", "True".to_string()),
-    ];
-
-    let tmp_font = cfg.fallback_tmp_font.trim();
-    if !tmp_font.is_empty() || !ini_path.exists() {
-        updates_map.push(("Behaviour", "FallbackFontTextMeshPro", tmp_font.to_string()));
-    }
-
-    let existing = fs::read_to_string(&ini_path).unwrap_or_default();
-    let merged = merge_ini_content(&existing, &updates_map);
-    fs::write(&ini_path, merged).map_err(|e| format!("写入配置文件失败: {}", e))?;
+    write_translator_ini(&ini_path, &cfg, &info)?;
 
     let mut notes = Vec::new();
     if offline_fallback_used {
@@ -174,6 +196,9 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
     }
     if info.backend == "IL2CPP" {
         notes.push("提示：IL2CPP 游戏首次启动需要生成程序集缓存，请耐心等待 1~2 分钟；极新 Unity 6 若闪退可前往 builds.bepinex.dev 替换为 Bleeding Edge 版。");
+    }
+    if info.recommended_loader == "ReiPatcher" {
+        notes.push("提示：当前游戏为 Unity 4.x 老引擎，若 BepInEx 启动闪退，请在加载器模式中选择“自动选择”或“ReiPatcher（老 Unity 兼容）”。");
     }
 
     let extra = if notes.is_empty() {
@@ -190,6 +215,146 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
         ini_path.display(),
         extra
     ))
+}
+
+fn install_reipatcher_mode(
+    cfg: &InstallConfig,
+    info: &GameInfo,
+    updates: &UpdateInfo,
+    client: &reqwest::blocking::Client,
+    cache_root_opt: Option<&Path>,
+    game_root: &Path,
+    offline_fallback_used: bool,
+) -> Result<String, String> {
+    if updates.xunity_reipatcher_url.is_empty() {
+        return Err("未在 GitHub Releases 中匹配到 XUnity.AutoTranslator-ReiPatcher 压缩包，请先点击“查询插件最新版”刷新缓存。".into());
+    }
+
+    // 1. 清理冲突的 BepInEx（XUnity 官方严禁混装 BepInEx 与 ReiPatcher）
+    if info.has_bepinex || game_root.join("BepInEx").is_dir() {
+        progress::report("正在清理冲突的 BepInEx 文件...", 0, 0, 0);
+        remove_bepinex_files(game_root)?;
+    }
+
+    // 2. 首次打补丁前自动备份原版 UnityEngine.dll，方便卸载时 100% 还原
+    if let Some(ref data_name) = info.data_dir_name {
+        let orig_dll = game_root.join(data_name).join("Managed").join("UnityEngine.dll");
+        let backup_dir = game_root.join("UniLex_Original_Backup");
+        let backup_dll = backup_dir.join("UnityEngine.dll");
+        if orig_dll.is_file() && !backup_dll.is_file() {
+            let _ = fs::create_dir_all(&backup_dir);
+            let _ = fs::copy(&orig_dll, &backup_dll);
+        }
+    }
+
+    // 3. 下载（或命中缓存）并解压 SetupReiPatcherAndAutoTranslator.exe
+    let rp_hit = install_package(
+        client,
+        &updates.xunity_reipatcher_url,
+        &cfg.mirror_prefix,
+        cache_root_opt,
+        game_root,
+    )?;
+
+    // 4. 自动执行 SetupReiPatcherAndAutoTranslator.exe 生成 ReiPatcher 目录与 Patch-and-Run 快捷方式
+    progress::check_cancelled()?;
+    progress::report("正在运行 ReiPatcher 初始化程序...", 0, 0, 0);
+    let setup_exe = game_root.join("SetupReiPatcherAndAutoTranslator.exe");
+    if !setup_exe.is_file() {
+        return Err("解压后未找到 SetupReiPatcherAndAutoTranslator.exe".into());
+    }
+
+    let mut cmd = Command::new(&setup_exe);
+    cmd.current_dir(game_root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("启动 SetupReiPatcherAndAutoTranslator.exe 失败: {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(b"\r\n");
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("等待 ReiPatcher 初始化完成失败: {}", e))?;
+
+    // 注意：SetupReiPatcherAndAutoTranslator 在最后一步会调用 Console.ReadKey()，
+    // 当标准输入被重定向时会抛出 InvalidOperationException，但此时所有文件与快捷方式均已生成完毕。
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let rp_exe = game_root.join("ReiPatcher").join("ReiPatcher.exe");
+    if !rp_exe.is_file() && !stdout.contains("Setup completed") {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "ReiPatcher 初始化未生成预期文件。\n输出: {}\n错误: {}",
+            stdout.trim(),
+            stderr.trim()
+        ));
+    }
+
+    // 5. 写入或无损合并 AutoTranslator\Config.ini
+    progress::report("正在写入 AutoTranslator\\Config.ini...", 0, 0, 0);
+    let at_dir = game_root.join("AutoTranslator");
+    fs::create_dir_all(&at_dir).map_err(|e| format!("创建 AutoTranslator 目录失败: {}", e))?;
+    let ini_path = at_dir.join("Config.ini");
+    write_translator_ini(&ini_path, cfg, info)?;
+
+    let ver_note = info
+        .unity_version
+        .as_deref()
+        .map(|v| format!("Unity {}", v))
+        .unwrap_or_else(|| "Mono".to_string());
+
+    let offline_note = if offline_fallback_used {
+        "\n注：当前无法连接 GitHub API，已自动使用本地缓存元数据完成离线部署。"
+    } else {
+        ""
+    };
+
+    Ok(format!(
+        "部署完成 (ReiPatcher 老引擎兼容模式 · {} / {})：XUnity.AutoTranslator {} ({})\n配置文件: {}\n请点击左侧「启动游戏」（会自动运行 Patch and Run 快捷方式）完成首次补丁注入并启动游戏！{}",
+        ver_note,
+        info.arch,
+        updates.xunity_version,
+        if rp_hit { "本地缓存秒装" } else { "新下载并已缓存" },
+        ini_path.display(),
+        offline_note
+    ))
+}
+
+fn write_translator_ini(ini_path: &Path, cfg: &InstallConfig, info: &GameInfo) -> Result<(), String> {
+    let is_legacy_unity = info
+        .unity_version
+        .as_deref()
+        .and_then(parse_unity_major)
+        .map(|m| m <= 4)
+        .unwrap_or(false);
+
+    let mut updates_map: Vec<(&str, &str, String)> = vec![
+        ("Service", "Endpoint", cfg.endpoint.trim().to_string()),
+        ("General", "Language", cfg.target_lang.trim().to_string()),
+        ("General", "FromLanguage", cfg.from_lang.trim().to_string()),
+        ("TextFrameworks", "EnableUGUI", "True".to_string()),
+        ("TextFrameworks", "EnableNGUI", "True".to_string()),
+        ("TextFrameworks", "EnableTextMeshPro", "True".to_string()),
+        ("TextFrameworks", "EnableIMGUI", "True".to_string()),
+    ];
+
+    let tmp_font = cfg.fallback_tmp_font.trim();
+    if !tmp_font.is_empty() || !ini_path.exists() {
+        updates_map.push(("Behaviour", "FallbackFontTextMeshPro", tmp_font.to_string()));
+    }
+    if is_legacy_unity && !ini_path.exists() {
+        updates_map.push(("Behaviour", "OverrideFont", "Microsoft YaHei".to_string()));
+    }
+
+    let existing = fs::read_to_string(ini_path).unwrap_or_default();
+    let merged = merge_ini_content(&existing, &updates_map);
+    fs::write(ini_path, merged).map_err(|e| format!("写入配置文件失败: {}", e))
 }
 
 fn install_package(
@@ -210,25 +375,7 @@ fn install_package(
     }
 }
 
-pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
-    let trimmed = cfg.game_dir.trim();
-    if trimmed.is_empty() {
-        return Err("请先指定游戏目录".into());
-    }
-    let root = Path::new(trimmed);
-    if !root.is_dir() {
-        return Err("指定的路径不是有效文件夹".into());
-    }
-
-    let mut backup_note = String::new();
-    let trans_dir = root.join("BepInEx").join("Translation");
-    if cfg.backup_translations && trans_dir.is_dir() {
-        let backup_dir = root.join("UniLex_Translation_Backup");
-        copy_dir_recursive(&trans_dir, &backup_dir)
-            .map_err(|e| format!("备份译文目录失败: {}", e))?;
-        backup_note = format!("\n已自动备份原有译文至: {}", backup_dir.display());
-    }
-
+fn remove_bepinex_files(root: &Path) -> Result<Vec<String>, String> {
     let targets = [
         "BepInEx",
         "winhttp.dll",
@@ -241,15 +388,119 @@ pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
         let p = root.join(item);
         if p.is_dir() {
             fs::remove_dir_all(&p).map_err(|e| format!("删除目录 {} 失败: {}", item, e))?;
-            removed.push(item);
+            removed.push(item.to_string());
         } else if p.is_file() {
             fs::remove_file(&p).map_err(|e| format!("删除文件 {} 失败: {}", item, e))?;
-            removed.push(item);
+            removed.push(item.to_string());
+        }
+    }
+    Ok(removed)
+}
+
+fn remove_reipatcher_files(root: &Path, data_dir_name: Option<&str>) -> Result<Vec<String>, String> {
+    let mut removed = Vec::new();
+
+    for item in ["ReiPatcher", "AutoTranslator", "SetupReiPatcherAndAutoTranslator.exe"] {
+        let p = root.join(item);
+        if p.is_dir() {
+            fs::remove_dir_all(&p).map_err(|e| format!("删除目录 {} 失败: {}", item, e))?;
+            removed.push(item.to_string());
+        } else if p.is_file() {
+            fs::remove_file(&p).map_err(|e| format!("删除文件 {} 失败: {}", item, e))?;
+            removed.push(item.to_string());
         }
     }
 
+    // 清理 "<Game> (Patch and Run).lnk"
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                if name.to_lowercase().ends_with("(patch and run).lnk") {
+                    let _ = fs::remove_file(&p);
+                    removed.push(name);
+                }
+            }
+        }
+    }
+
+    // 还原原版 UnityEngine.dll 并清理 Managed 中注入的 XUnity 文件
+    if let Some(data_name) = data_dir_name {
+        let managed = root.join(data_name).join("Managed");
+        let backup_dll = root.join("UniLex_Original_Backup").join("UnityEngine.dll");
+        if backup_dll.is_file() && managed.is_dir() {
+            let _ = fs::copy(&backup_dll, managed.join("UnityEngine.dll"));
+            removed.push("已还原原版 UnityEngine.dll".to_string());
+        }
+        let injected = [
+            "Translators",
+            "0Harmony.dll",
+            "ExIni.dll",
+            "ReiPatcher.exe",
+            "Mono.Cecil.dll",
+            "MonoMod.RuntimeDetour.dll",
+            "MonoMod.Utils.dll",
+            "XUnity.Common.dll",
+            "XUnity.ResourceRedirector.dll",
+            "XUnity.AutoTranslator.Plugin.Core.dll",
+            "XUnity.AutoTranslator.Plugin.ExtProtocol.dll",
+        ];
+        for item in injected {
+            let p = managed.join(item);
+            if p.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            } else if p.is_file() {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+
+    Ok(removed)
+}
+
+pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
+    let trimmed = cfg.game_dir.trim();
+    if trimmed.is_empty() {
+        return Err("请先指定游戏目录".into());
+    }
+    let root = Path::new(trimmed);
+    if !root.is_dir() {
+        return Err("指定的路径不是有效文件夹".into());
+    }
+
+    let info = detect_unity_game(trimmed).ok();
+
+    let mut backup_notes = Vec::new();
+    if cfg.backup_translations {
+        let backup_dir = root.join("UniLex_Translation_Backup");
+        for trans_dir in [
+            root.join("BepInEx").join("Translation"),
+            root.join("AutoTranslator").join("Translation"),
+        ] {
+            if trans_dir.is_dir() {
+                copy_dir_recursive(&trans_dir, &backup_dir)
+                    .map_err(|e| format!("备份译文目录失败: {}", e))?;
+                backup_notes.push(format!("已自动备份原有译文至: {}", backup_dir.display()));
+            }
+        }
+    }
+
+    let mut removed = remove_bepinex_files(root)?;
+    let rp_removed = remove_reipatcher_files(
+        root,
+        info.as_ref().and_then(|i| i.data_dir_name.as_deref()),
+    )?;
+    removed.extend(rp_removed);
+
+    let backup_note = if backup_notes.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", backup_notes.join("\n"))
+    };
+
     if removed.is_empty() {
-        Ok("该目录未发现 BepInEx / XUnity 汉化文件，无需清理。".into())
+        Ok("该目录未发现 BepInEx / ReiPatcher / XUnity 汉化文件，无需清理。".into())
     } else {
         Ok(format!(
             "已清理汉化文件 ({})，游戏已还原。{}",

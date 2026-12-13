@@ -209,13 +209,13 @@
                                                 </StackPanel>
                                             </Border>
 
-                                            <!-- BepInEx 状态 -->
+                                            <!-- 加载器状态 -->
                                             <Border Grid.Column="0" Grid.Row="1"
                                                     Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                                                     CornerRadius="6" Padding="12,10">
                                                 <StackPanel Spacing="2">
-                                                    <TextBlock Text="加载器 (BepInEx)" FontSize="11" Opacity="0.65" />
-                                                    <TextBlock x:Name="StatBepInExText" Text="待检测" FontSize="15" FontWeight="SemiBold" />
+                                                    <TextBlock Text="加载器 (BepInEx / ReiPatcher)" FontSize="11" Opacity="0.65" />
+                                                    <TextBlock x:Name="StatBepInExText" Text="待检测" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </Border>
 
@@ -284,6 +284,12 @@
                                             <SymbolIcon Symbol="Edit" />
                                             <TextBlock Text="汉化与下载设置" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                         </StackPanel>
+
+                                        <ComboBox x:Name="LoaderModeBox" Header="注入加载器模式" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                            <x:String>自动选择（推荐：Unity 4.x 用 ReiPatcher，新版用 BepInEx）</x:String>
+                                            <x:String>BepInEx 5 / 6（标准模式）</x:String>
+                                            <x:String>ReiPatcher（老 Unity 4.x / BepInEx 闪退备用）</x:String>
+                                        </ComboBox>
 
                                         <ComboBox x:Name="EndpointBox" Header="翻译接口 (Endpoint)" SelectedIndex="0" HorizontalAlignment="Stretch">
                                             <x:String>GoogleTranslateV2</x:String>

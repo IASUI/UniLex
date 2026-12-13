@@ -16,7 +16,8 @@ public sealed record InstallRequest(
     [property: JsonPropertyName("mirror_prefix")] string MirrorPrefix,
     [property: JsonPropertyName("fallback_tmp_font")] string FallbackTmpFont,
     [property: JsonPropertyName("force_reinstall_bepinex")] bool ForceReinstallBepInEx,
-    [property: JsonPropertyName("cache_dir")] string CacheDir
+    [property: JsonPropertyName("cache_dir")] string CacheDir,
+    [property: JsonPropertyName("loader_mode")] string LoaderMode
 );
 
 public sealed record UninstallRequest(
@@ -34,18 +35,25 @@ public sealed record GameInfoDto(
     [property: JsonPropertyName("game_dir")] string GameDir,
     [property: JsonPropertyName("exe_name")] string? ExeName,
     [property: JsonPropertyName("data_dir_name")] string? DataDirName,
+    [property: JsonPropertyName("unity_version")] string? UnityVersion,
     [property: JsonPropertyName("arch")] string Arch,
     [property: JsonPropertyName("backend")] string Backend,
     [property: JsonPropertyName("has_bepinex")] bool HasBepInEx,
+    [property: JsonPropertyName("has_reipatcher")] bool HasReiPatcher,
     [property: JsonPropertyName("has_xunity")] bool HasXUnity,
     [property: JsonPropertyName("has_config")] bool HasConfig,
-    [property: JsonPropertyName("translation_dir")] string? TranslationDir
+    [property: JsonPropertyName("config_path")] string? ConfigPath,
+    [property: JsonPropertyName("translation_dir")] string? TranslationDir,
+    [property: JsonPropertyName("active_loader")] string ActiveLoader,
+    [property: JsonPropertyName("recommended_loader")] string RecommendedLoader,
+    [property: JsonPropertyName("launch_target")] string? LaunchTarget
 );
 
 public sealed record PluginUpdateDto(
     [property: JsonPropertyName("xunity_version")] string XUnityVersion,
     [property: JsonPropertyName("xunity_mono_url")] string XUnityMonoUrl,
     [property: JsonPropertyName("xunity_il2cpp_url")] string XUnityIl2CppUrl,
+    [property: JsonPropertyName("xunity_reipatcher_url")] string? XUnityReiPatcherUrl,
     [property: JsonPropertyName("bepinex5_version")] string BepInEx5Version,
     [property: JsonPropertyName("bepinex5_x64_url")] string BepInEx5X64Url,
     [property: JsonPropertyName("bepinex5_x86_url")] string BepInEx5X86Url,

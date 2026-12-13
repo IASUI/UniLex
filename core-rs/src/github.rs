@@ -31,6 +31,8 @@ pub struct UpdateInfo {
     pub xunity_version: String,
     pub xunity_mono_url: String,
     pub xunity_il2cpp_url: String,
+    #[serde(default)]
+    pub xunity_reipatcher_url: String,
     pub bepinex5_version: String,
     pub bepinex5_x64_url: String,
     pub bepinex5_x86_url: String,
@@ -153,6 +155,11 @@ pub fn check_github_updates() -> Result<UpdateInfo, String> {
         xunity_il2cpp_url: find_asset_url(
             &xunity.assets,
             &["XUnity.AutoTranslator-BepInEx-IL2CPP", ".zip"],
+            &[],
+        ),
+        xunity_reipatcher_url: find_asset_url(
+            &xunity.assets,
+            &["XUnity.AutoTranslator-ReiPatcher", ".zip"],
             &[],
         ),
         bepinex5_version: bepinex5.tag_name,

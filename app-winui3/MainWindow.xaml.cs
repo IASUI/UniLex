@@ -373,17 +373,20 @@ public sealed partial class MainWindow : Window
             {
                 _lastGameInfo = res.Data;
                 var info = res.Data;
+                var verLabel = string.IsNullOrEmpty(info.UnityVersion) ? "" : $" · Unity {info.UnityVersion}";
 
                 StatBackendText.Text = info.Backend switch
                 {
-                    "Mono" => "Mono (BepInEx 5)",
-                    "IL2CPP" => "IL2CPP (BepInEx 6)",
+                    "Mono" => $"Mono{verLabel}",
+                    "IL2CPP" => $"IL2CPP{verLabel}",
                     _ => "非 Unity 游戏"
                 };
                 StatArchText.Text = string.IsNullOrEmpty(info.ExeName)
                     ? info.Arch
                     : $"{info.Arch} · {info.ExeName}";
-                StatBepInExText.Text = info.HasBepInEx ? "已安装" : "未安装";
+                StatBepInExText.Text = info.ActiveLoader != "None"
+                    ? $"{info.ActiveLoader} (已安装)"
+                    : (info.RecommendedLoader != "None" ? $"未安装 · 推荐 {info.RecommendedLoader}" : "未安装");
                 StatXUnityText.Text = info.HasXUnity ? "已安装" : "未安装";
 
                 DetectBar.IsOpen = true;
@@ -397,14 +400,23 @@ public sealed partial class MainWindow : Window
                 {
                     DetectBar.Severity = InfoBarSeverity.Success;
                     DetectBar.Title = "识别成功";
-                    DetectBar.Message = info.HasXUnity
-                        ? "已安装汉化插件，可直接启动游戏或更新配置。"
-                        : "已就绪，点击右侧“一键部署 / 更新汉化”即可自动配置。";
+                    if (info.HasXUnity)
+                    {
+                        DetectBar.Message = $"已通过 {info.ActiveLoader} 安装汉化插件，可直接点击「启动游戏」或更新配置。";
+                    }
+                    else if (info.RecommendedLoader == "ReiPatcher")
+                    {
+                        DetectBar.Message = $"检测到老版 Unity ({info.UnityVersion})，已自动推荐 ReiPatcher 兼容模式，避免 BepInEx 在旧版 mono.dll 上闪退。";
+                    }
+                    else
+                    {
+                        DetectBar.Message = $"已就绪（推荐 {info.RecommendedLoader}），点击右侧「一键部署 / 更新汉化」即可自动配置。";
+                    }
                     UpsertGameHistory(info);
                 }
 
                 UpdateQuickButtons(info);
-                AppendLog($"识别目录: {info.GameDir} -> {info.Backend} ({info.Arch}), BepInEx={(info.HasBepInEx ? "是" : "否")}, XUnity={(info.HasXUnity ? "是" : "否")}");
+                AppendLog($"识别目录: {info.GameDir} -> {info.Backend}{verLabel} ({info.Arch}), 加载器={info.ActiveLoader} (推荐 {info.RecommendedLoader}), XUnity={(info.HasXUnity ? "是" : "否")}");
             }
             else
             {
@@ -442,10 +454,11 @@ public sealed partial class MainWindow : Window
     private void UpdateQuickButtons(GameInfoDto? info)
     {
         bool dirOk = info is not null && Directory.Exists(info.GameDir);
+        var launchFile = info?.LaunchTarget ?? info?.ExeName;
         OpenGameDirBtn.IsEnabled = dirOk;
-        LaunchGameBtn.IsEnabled = dirOk && !string.IsNullOrEmpty(info!.ExeName)
-                                        && File.Exists(Path.Combine(info.GameDir, info.ExeName));
-        OpenConfigBtn.IsEnabled = info is not null && info.HasConfig;
+        LaunchGameBtn.IsEnabled = dirOk && !string.IsNullOrEmpty(launchFile)
+                                        && File.Exists(Path.Combine(info!.GameDir, launchFile));
+        OpenConfigBtn.IsEnabled = info is not null && info.HasConfig && !string.IsNullOrEmpty(info.ConfigPath);
         OpenTransDirBtn.IsEnabled = info is not null && !string.IsNullOrEmpty(info.TranslationDir);
     }
 
@@ -493,6 +506,13 @@ public sealed partial class MainWindow : Window
 
         SaveCurrentPreferences();
 
+        var loaderMode = LoaderModeBox.SelectedIndex switch
+        {
+            1 => "bepinex",
+            2 => "reipatcher",
+            _ => "auto"
+        };
+
         var req = new InstallRequest(
             GameDir: dir,
             Endpoint: EndpointBox.SelectedItem?.ToString() ?? "GoogleTranslateV2",
@@ -501,7 +521,8 @@ public sealed partial class MainWindow : Window
             MirrorPrefix: MirrorBox.Text?.Trim() ?? string.Empty,
             FallbackTmpFont: FontBox.Text?.Trim() ?? string.Empty,
             ForceReinstallBepInEx: ForceReinstallCheck.IsChecked == true,
-            CacheDir: _cacheDir
+            CacheDir: _cacheDir,
+            LoaderMode: loaderMode
         );
 
         SetBusy(true, "正在检查本地缓存并部署 BepInEx + XUnity.AutoTranslator...");
@@ -1128,18 +1149,20 @@ public sealed partial class MainWindow : Window
     // ==================== 快捷操作 ====================
     private void LaunchGame_Click(object sender, RoutedEventArgs e)
     {
-        if (_lastGameInfo is null || string.IsNullOrEmpty(_lastGameInfo.ExeName)) return;
-        var exe = Path.Combine(_lastGameInfo.GameDir, _lastGameInfo.ExeName);
-        if (!File.Exists(exe)) return;
+        if (_lastGameInfo is null) return;
+        var target = _lastGameInfo.LaunchTarget ?? _lastGameInfo.ExeName;
+        if (string.IsNullOrEmpty(target)) return;
+        var fullPath = Path.Combine(_lastGameInfo.GameDir, target);
+        if (!File.Exists(fullPath)) return;
         try
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = exe,
+                FileName = fullPath,
                 WorkingDirectory = _lastGameInfo.GameDir,
                 UseShellExecute = true
             });
-            AppendLog($"已启动游戏: {_lastGameInfo.ExeName}");
+            AppendLog($"已启动游戏: {target}");
         }
         catch (Exception ex)
         {
@@ -1155,7 +1178,9 @@ public sealed partial class MainWindow : Window
     private void OpenConfig_Click(object sender, RoutedEventArgs e)
     {
         if (_lastGameInfo is null) return;
-        var cfg = Path.Combine(_lastGameInfo.GameDir, "BepInEx", "config", "AutoTranslatorConfig.ini");
+        var cfg = !string.IsNullOrEmpty(_lastGameInfo.ConfigPath)
+            ? _lastGameInfo.ConfigPath
+            : Path.Combine(_lastGameInfo.GameDir, "BepInEx", "config", "AutoTranslatorConfig.ini");
         if (File.Exists(cfg)) OpenInExplorer(cfg);
     }
 
