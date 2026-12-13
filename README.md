@@ -31,7 +31,7 @@
 | **🧠 全自动引擎与加载器决策** | 直接解析 PE 头与 `mainData` / `globalgamemanagers` / `data.unity3d` 读取精确 Unity 版本、架构与后端，自动匹配 **BepInEx 5**、**BepInEx 6 IL2CPP Bleeding Edge**、**ReiPatcher**（Unity 4.x 兼容）或 **MelonMod**（MelonLoader 共存），并检测 TextMeshPro 组件。 |
 | **🎨 原生 WinUI 3 Fluent 体验** | Mica 云母材质与自适应标题栏，随系统浅色/深色主题自动同步；三段式固定工作台（顶栏状态条 + 均衡双栏 + 常驻底栏），零滚动即可完成所有常用操作。 |
 | **⚙️ 两级配置与气泡说明** | 明确区分**全局默认模板**与**单游戏独立覆盖**，互不串台；常用设置提供 `ⓘ` 悬停/点击气泡说明，专家模式支持关键词搜索并无损编辑全部 100+ 项 `Config.ini` 键值。 |
-| **📦 程序目录本地缓存（不写 C 盘）** | 所有插件压缩包、元数据与游戏历史均保存在程序目录 `.\cache\` 与 `.\data\`；同一版本只下载一次，部署新游戏秒装，断网也可离线复装。 |
+| **📦 双模式规范数据目录** | **标准安装版**遵循 Windows 规范将配置存于 `%APPDATA%\UniLex`（换目录重装不丢数据）、缓存存于 `%LOCALAPPDATA%\UniLex\Cache`，卸载时可选一键彻底清理做到零残留；**绿色便携版**自带 `.portable` 标记，所有数据与缓存自包含在程序目录内。 |
 | **🌐 代理友好与无 API 限流** | Rust HTTP 内核自动读取 Windows 系统代理（Clash / v2rayN 等），通过无速率限制的 GitHub 网页通道检测更新，内置分块进度/网速/取消与 `ghfast.top` 镜像加速。 |
 | **🛡️ 无损修改与安全还原** | INI 写入采用无损合并保留原有注释与自定义键；ReiPatcher 自动备份原版 `UnityEngine.dll`；卸载前支持自动备份译文目录。 |
 

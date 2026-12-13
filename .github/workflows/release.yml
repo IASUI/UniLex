@@ -180,17 +180,7 @@ jobs:
 
           $artifacts = @()
 
-          # 1. 精简绿色压缩包（框架依赖，自带顶层 UniLex/ 目录）
-          Zip-StageFolder -ParentDir "dist" -OutZip "dist/UniLex-Portable-win-x64.zip"
-          $artifacts += "UniLex-Portable-win-x64.zip"
-
-          # 2. 零依赖独立绿色压缩包（仅发版或手动勾选时构建）
-          if ($buildStandalone) {
-            Zip-StageFolder -ParentDir "dist/standalone" -OutZip "dist/UniLex-Standalone-win-x64.zip"
-            $artifacts += "UniLex-Standalone-win-x64.zip"
-          }
-
-          # 3. 标准 Windows 安装程序 (Inno Setup，内置运行库自动检测与按需补装)
+          # 1. 标准 Windows 安装程序 (Inno Setup，不含 .portable 标记，走系统规范目录 + 卸载可选清理)
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y
@@ -198,7 +188,19 @@ jobs:
           & $iscc "/DAppVersion=$v" "installer/UniLex.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "dist/UniLex-Setup-win-x64.exe")) { throw "Missing UniLex-Setup-win-x64.exe" }
-          $artifacts = @("UniLex-Setup-win-x64.exe") + $artifacts
+          $artifacts += "UniLex-Setup-win-x64.exe"
+
+          # 2. 精简绿色压缩包（写入 .portable 标记，配置与缓存自包含在程序目录）
+          Set-Content -Path "dist/UniLex/.portable" -Value "UniLex portable mode marker" -Encoding UTF8
+          Zip-StageFolder -ParentDir "dist" -OutZip "dist/UniLex-Portable-win-x64.zip"
+          $artifacts += "UniLex-Portable-win-x64.zip"
+
+          # 3. 零依赖独立绿色压缩包（写入 .portable 标记，解压即用）
+          if ($buildStandalone) {
+            Set-Content -Path "dist/standalone/UniLex/.portable" -Value "UniLex portable mode marker" -Encoding UTF8
+            Zip-StageFolder -ParentDir "dist/standalone" -OutZip "dist/UniLex-Standalone-win-x64.zip"
+            $artifacts += "UniLex-Standalone-win-x64.zip"
+          }
 
           # 4. 校验和
           $lines = @()

@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
     }
 
     private readonly string _installRoot;
+    private readonly bool _isPortableMode;
     private readonly string _cacheDir;
     private readonly string _dataDir;
     private readonly LocalStoreService _store;
@@ -97,14 +98,40 @@ public sealed partial class MainWindow : Window
     {
         this.InitializeComponent();
 
-        // 所有缓存与数据均保存在程序目录内，绝不写入 C 盘 AppData
+        // 双模式规范数据目录：
+        // - 绿色便携版（根目录含 .portable 标记，或非安装版且已有旧版 .\data）：配置与缓存自包含在程序目录
+        // - 标准安装版（Setup 安装）：配置存 %APPDATA%\UniLex（换目录重装不丢），缓存存 %LOCALAPPDATA%\UniLex\Cache（卸载可选清理）
         _installRoot = ResolveInstallRoot();
-        _cacheDir = Path.Combine(_installRoot, "cache");
-        _dataDir = Path.Combine(_installRoot, "data");
+        bool hasPortableMarker = File.Exists(Path.Combine(_installRoot, ".portable"));
+        bool isSetupInstalled = File.Exists(Path.Combine(_installRoot, "unins000.exe"));
+        _isPortableMode = hasPortableMarker || (!isSetupInstalled && Directory.Exists(Path.Combine(_installRoot, "data")));
+
+        if (_isPortableMode)
+        {
+            _dataDir = Path.Combine(_installRoot, "data");
+            _cacheDir = Path.Combine(_installRoot, "cache");
+        }
+        else
+        {
+            var roamingRoot = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var localRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            _dataDir = Path.Combine(roamingRoot, "UniLex");
+            _cacheDir = Path.Combine(localRoot, "UniLex", "Cache");
+            MigrateLegacyInstallDataIfNeeded(_installRoot, _dataDir);
+        }
+
         _store = new LocalStoreService(_dataDir);
 
         VersionBadge.Text = $"v{CurrentVersion}";
         AboutTitleText.Text = $"UniLex · 译典 v{CurrentVersion}";
+        if (StorageModeBadgeText is not null)
+            StorageModeBadgeText.Text = _isPortableMode ? "绿色便携模式" : "标准安装模式";
+        if (CacheStorageModeText is not null)
+        {
+            CacheStorageModeText.Text = _isPortableMode
+                ? "绿色便携模式（检测到 .portable）：配置与缓存均保存在程序目录内（.\\data 与 .\\cache），整包迁移不写系统盘"
+                : $"标准安装模式：配置保存于 {_dataDir}（重装换目录不丢），缓存保存于 {_cacheDir}（卸载时可选彻底清理）";
+        }
 
         LoadLocalState();
         ConfigureWindowChrome();
@@ -2411,7 +2438,32 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private static void MigrateLegacyInstallDataIfNeeded(string installRoot, string targetDataDir)
+    {
+        try
+        {
+            var legacyData = Path.Combine(installRoot, "data");
+            if (!Directory.Exists(legacyData)) return;
+            Directory.CreateDirectory(targetDataDir);
+            foreach (var file in new[] { "settings.json", "games.json" })
+            {
+                var src = Path.Combine(legacyData, file);
+                var dst = Path.Combine(targetDataDir, file);
+                if (File.Exists(src) && !File.Exists(dst))
+                {
+                    File.Copy(src, dst, overwrite: false);
+                }
+            }
+        }
+        catch { }
+    }
+
     private void OpenAppRoot_Click(object sender, RoutedEventArgs e) => OpenInExplorer(_installRoot);
+    private void OpenDataDir_Click(object sender, RoutedEventArgs e)
+    {
+        try { Directory.CreateDirectory(_dataDir); } catch { }
+        OpenInExplorer(_dataDir);
+    }
     private void ClearLog_Click(object sender, RoutedEventArgs e) => LogBox.Text = "";
 
     private static void OpenInExplorer(string path)

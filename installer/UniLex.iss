@@ -230,3 +230,29 @@ begin
     DownloadPage.Hide;
   end;
 end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  RoamingDir: String;
+  LocalDir: String;
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
+  begin
+    RoamingDir := ExpandConstant('{userappdata}\UniLex');
+    LocalDir := ExpandConstant('{localappdata}\UniLex');
+    if DirExists(RoamingDir) or DirExists(LocalDir) then
+    begin
+      if MsgBox(
+        'Do you also want to completely remove all UniLex user settings, game library history, and local plugin cache?' + #13#10#13#10 +
+        '• Yes: Permanently delete all data (zero leftover files on system drive)' + #13#10 +
+        '• No (Default): Keep settings so reinstalling to another folder preserves your config',
+        mbConfirmation,
+        MB_YESNO or MB_DEFBUTTON2
+      ) = IDYES then
+      begin
+        if DirExists(RoamingDir) then DelTree(RoamingDir, True, True, True);
+        if DirExists(LocalDir) then DelTree(LocalDir, True, True, True);
+      end;
+    end;
+  end;
+end;
