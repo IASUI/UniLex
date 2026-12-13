@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -59,8 +60,37 @@ public sealed partial class MainWindow : Window
     private List<IniEntryDto> _loadedIniEntries = [];
     private readonly Dictionary<string, IniEntryDto> _modifiedExtraIni = new(StringComparer.OrdinalIgnoreCase);
     private bool _editingGlobalScope = true;
+    private int _activeConfigTab = 0;
     private bool _isBusy;
     private bool _isInitializing = true;
+    private SubclassProc? _subclassProc;
+
+    private const uint WM_GETMINMAXINFO = 0x0024;
+    private const nuint MinSizeSubclassId = 1001;
+
+    private delegate nint SubclassProc(nint hWnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    private static extern bool SetWindowSubclass(nint hWnd, SubclassProc pfnSubclass, nuint uIdSubclass, nuint dwRefData);
+
+    [DllImport("comctl32.dll")]
+    private static extern nint DefSubclassProc(nint hWnd, uint uMsg, nuint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hWnd);
 
     public MainWindow()
     {
@@ -150,18 +180,8 @@ public sealed partial class MainWindow : Window
         int h = Math.Max(MinWindowHeight, _settings.WindowHeight > 0 ? _settings.WindowHeight : 760);
         this.AppWindow.Resize(new SizeInt32(w, h));
 
-        // 限制最小窗口尺寸，防止拖太窄挤乱排版
-        this.AppWindow.Changed += (_, args) =>
-        {
-            if (!args.DidSizeChange) return;
-            var cur = this.AppWindow.Size;
-            int clampedW = Math.Max(MinWindowWidth, cur.Width);
-            int clampedH = Math.Max(MinWindowHeight, cur.Height);
-            if (clampedW != cur.Width || clampedH != cur.Height)
-            {
-                this.AppWindow.Resize(new SizeInt32(clampedW, clampedH));
-            }
-        };
+        // 用 Win32 WM_GETMINMAXINFO 原生拦截最小尺寸（彻底消除拖窄闪烁）
+        InstallMinWindowSizeHook();
 
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "UniLex.ico");
         if (File.Exists(icoPath))
@@ -176,6 +196,31 @@ public sealed partial class MainWindow : Window
             TitleBarIcon.Source = bmp;
             AboutIcon.Source = bmp;
         }
+    }
+
+    private void InstallMinWindowSizeHook()
+    {
+        try
+        {
+            nint hwnd = WindowNative.GetWindowHandle(this);
+            if (hwnd == 0) return;
+            _subclassProc = (hWnd, uMsg, wParam, lParam, _, _) =>
+            {
+                if (uMsg == WM_GETMINMAXINFO && lParam != 0)
+                {
+                    uint dpi = GetDpiForWindow(hWnd);
+                    double scale = dpi > 0 ? dpi / 96.0 : 1.0;
+                    var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+                    mmi.ptMinTrackSize.X = (int)Math.Ceiling(MinWindowWidth * scale);
+                    mmi.ptMinTrackSize.Y = (int)Math.Ceiling(MinWindowHeight * scale);
+                    Marshal.StructureToPtr(mmi, lParam, true);
+                    return 0;
+                }
+                return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            };
+            SetWindowSubclass(hwnd, _subclassProc, MinSizeSubclassId, 0);
+        }
+        catch { }
     }
 
     private void SyncTitleBarColors()
@@ -755,8 +800,14 @@ public sealed partial class MainWindow : Window
             ScopeGameBtnText.Text = "当前游戏独立配置（未选游戏）";
         }
 
-        if (AllIniExpander is not null)
-            AllIniExpander.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
+        if (CfgTabExpertBtn is not null)
+        {
+            CfgTabExpertBtn.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
+            if (_editingGlobalScope && _activeConfigTab == 3)
+            {
+                SelectConfigTab(0);
+            }
+        }
         if (ApplyGlobalToGameBtn is not null)
             ApplyGlobalToGameBtn.Visibility = _editingGlobalScope ? Visibility.Collapsed : Visibility.Visible;
         if (SaveAsGlobalBtn is not null)
@@ -768,6 +819,30 @@ public sealed partial class MainWindow : Window
         ConfigFooterStatusText.Text = _editingGlobalScope
             ? "当前编辑：全局默认模板（保存在 .\\data\\settings.json，新游戏首次部署自动套用）"
             : "当前编辑：单游戏独立配置（只写入该游戏 Config.ini，不改动全局默认，游戏内 ALT+R 生效）";
+    }
+
+    private void CfgTabCommon_Click(object sender, RoutedEventArgs e) => SelectConfigTab(0);
+    private void CfgTabLayout_Click(object sender, RoutedEventArgs e) => SelectConfigTab(1);
+    private void CfgTabCapture_Click(object sender, RoutedEventArgs e) => SelectConfigTab(2);
+    private void CfgTabExpert_Click(object sender, RoutedEventArgs e) => SelectConfigTab(3);
+
+    private void SelectConfigTab(int index)
+    {
+        if (CfgPanelCommon is null || CfgPanelLayout is null || CfgPanelCapture is null || CfgPanelExpert is null) return;
+        _activeConfigTab = index;
+
+        var accentStyle = (Style)Application.Current.Resources["AccentButtonStyle"];
+        var defaultStyle = (Style)Application.Current.Resources["DefaultButtonStyle"];
+
+        CfgTabCommonBtn.Style = index == 0 ? accentStyle : defaultStyle;
+        CfgTabLayoutBtn.Style = index == 1 ? accentStyle : defaultStyle;
+        CfgTabCaptureBtn.Style = index == 2 ? accentStyle : defaultStyle;
+        CfgTabExpertBtn.Style = index == 3 ? accentStyle : defaultStyle;
+
+        CfgPanelCommon.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CfgPanelLayout.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
+        CfgPanelCapture.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+        CfgPanelExpert.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyGlobalToGame_Click(object sender, RoutedEventArgs e)
@@ -1615,7 +1690,7 @@ public sealed partial class MainWindow : Window
                 VerticalAlignment = VerticalAlignment.Center
             };
 
-            var loadBtn = new Button { Content = "载入", Padding = new Thickness(10, 4, 10, 4) };
+            var loadBtn = new Button { Content = "载入", Padding = new Thickness(12, 5, 12, 5) };
             loadBtn.Click += async (_, _) =>
             {
                 MainNav.SelectedItem = NavDeployItem;
@@ -1623,10 +1698,34 @@ public sealed partial class MainWindow : Window
                 await RunDetectAsync(item.GameDir);
             };
 
-            var openBtn = new Button { Content = "目录", Padding = new Thickness(10, 4, 10, 4) };
+            var launchBtn = new Button { Content = "启动", Padding = new Thickness(10, 5, 10, 5) };
+            launchBtn.Click += (_, _) =>
+            {
+                if (!string.IsNullOrWhiteSpace(item.ExeName))
+                {
+                    var exeFull = Path.Combine(item.GameDir, item.ExeName);
+                    if (File.Exists(exeFull))
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo
+                            {
+                                FileName = exeFull,
+                                WorkingDirectory = item.GameDir,
+                                UseShellExecute = true
+                            });
+                        }
+                        catch { }
+                    }
+                }
+            };
+            launchBtn.IsEnabled = !string.IsNullOrWhiteSpace(item.ExeName)
+                                  && File.Exists(Path.Combine(item.GameDir, item.ExeName));
+
+            var openBtn = new Button { Content = "目录", Padding = new Thickness(10, 5, 10, 5) };
             openBtn.Click += (_, _) => OpenInExplorer(item.GameDir);
 
-            var delBtn = new Button { Content = "移除", Padding = new Thickness(10, 4, 10, 4) };
+            var delBtn = new Button { Content = "移除", Padding = new Thickness(10, 5, 10, 5) };
             delBtn.Click += (_, _) =>
             {
                 _gamesHistory.RemoveAll(g => string.Equals(g.GameDir, item.GameDir, StringComparison.OrdinalIgnoreCase));
@@ -1635,6 +1734,7 @@ public sealed partial class MainWindow : Window
             };
 
             actions.Children.Add(loadBtn);
+            actions.Children.Add(launchBtn);
             actions.Children.Add(openBtn);
             actions.Children.Add(delBtn);
 
