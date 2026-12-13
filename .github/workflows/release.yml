@@ -28,11 +28,11 @@ jobs:
               "version=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             } else {
-              "version=1.1.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "version=1.1.1" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             }
           } else {
-            "version=1.1.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "version=1.1.1" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             "tag=dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
 

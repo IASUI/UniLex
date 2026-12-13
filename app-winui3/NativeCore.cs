@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -133,7 +134,57 @@ public static partial class NativeCore
     private static partial IntPtr download_app_update(string downloadUrl, string mirrorPrefix, string targetZipPath);
 
     [LibraryImport(DllName)]
+    private static partial void set_progress_callback(IntPtr cb);
+
+    [LibraryImport(DllName)]
+    private static partial void cancel_current_operation();
+
+    [LibraryImport(DllName)]
     private static partial void free_string(IntPtr ptr);
+
+    public static event Action<string, ulong, ulong, ulong>? ProgressChanged;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnNativeProgress(IntPtr stagePtr, ulong downloaded, ulong total, ulong speedBps)
+    {
+        try
+        {
+            var stage = stagePtr == IntPtr.Zero ? string.Empty : (Marshal.PtrToStringUTF8(stagePtr) ?? string.Empty);
+            ProgressChanged?.Invoke(stage, downloaded, total, speedBps);
+        }
+        catch
+        {
+            // Never let managed exceptions escape into native FFI
+        }
+    }
+
+    public static void EnableProgressCallback()
+    {
+        try
+        {
+            unsafe
+            {
+                delegate* unmanaged[Cdecl]<IntPtr, ulong, ulong, ulong, void> ptr = &OnNativeProgress;
+                set_progress_callback((IntPtr)ptr);
+            }
+        }
+        catch
+        {
+            // Ignore if DLL not loaded yet
+        }
+    }
+
+    public static void CancelCurrentOperation()
+    {
+        try
+        {
+            cancel_current_operation();
+        }
+        catch
+        {
+            // Ignore
+        }
+    }
 
     private static string ConsumeRustString(IntPtr ptr)
     {

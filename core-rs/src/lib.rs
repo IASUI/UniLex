@@ -2,6 +2,7 @@ mod cache;
 mod detector;
 mod github;
 mod installer;
+mod progress;
 
 use serde::Serialize;
 use std::ffi::{CStr, CString};
@@ -123,6 +124,16 @@ pub extern "C" fn download_app_update(
         let target = from_c_str(target_zip_ptr);
         github::download_app_update(&url, &mirror, &target)
     })
+}
+
+#[no_mangle]
+pub extern "C" fn set_progress_callback(cb: Option<progress::ProgressCallbackFn>) {
+    progress::set_callback(cb);
+}
+
+#[no_mangle]
+pub extern "C" fn cancel_current_operation() {
+    progress::request_cancel();
 }
 
 #[no_mangle]

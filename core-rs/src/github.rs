@@ -1,3 +1,4 @@
+use crate::progress::{self, download_bytes_with_progress};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -51,17 +52,19 @@ pub struct AppUpdateInfo {
 
 pub fn build_api_client() -> Result<Client, String> {
     Client::builder()
-        .user_agent("UniLex/1.0")
-        .timeout(Duration::from_secs(20))
+        .user_agent("UniLex/1.1")
+        .connect_timeout(Duration::from_secs(12))
+        .read_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(25))
         .build()
         .map_err(|e| format!("创建 HTTP API 客户端失败: {}", e))
 }
 
 pub fn build_download_client() -> Result<Client, String> {
     Client::builder()
-        .user_agent("UniLex/1.0")
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(300))
+        .user_agent("UniLex/1.1")
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| format!("创建 HTTP 下载客户端失败: {}", e))
 }
@@ -239,25 +242,21 @@ pub fn download_app_update(
         return Err("更新包下载地址为空".into());
     }
 
+    progress::reset_cancel();
+
     let client = build_download_client()?;
     let final_url = apply_mirror(download_url, mirror_prefix);
+    let label = download_url
+        .split('?')
+        .next()
+        .and_then(|s| s.rsplit('/').next())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("UniLex 更新包");
 
-    let resp = client
-        .get(&final_url)
-        .send()
-        .map_err(|e| format!("下载应用更新失败 ({}): {}", final_url, e))?;
+    let bytes = download_bytes_with_progress(&client, &final_url, label)?;
 
-    if !resp.status().is_success() {
-        return Err(format!(
-            "下载应用更新失败 (HTTP {}): {}",
-            resp.status().as_u16(),
-            final_url
-        ));
-    }
-
-    let bytes = resp
-        .bytes()
-        .map_err(|e| format!("读取应用更新流失败: {}", e))?;
+    progress::check_cancelled()?;
+    progress::report("正在校验更新压缩包完整性...", 0, 0, 0);
 
     // 校验是否为合法 ZIP 包，防止镜像返回错误 HTML 页覆盖程序
     let archive = ZipArchive::new(Cursor::new(&bytes))
@@ -266,6 +265,7 @@ pub fn download_app_update(
         return Err("下载的更新压缩包为空".into());
     }
 
+    progress::report("正在保存更新包...", 0, 0, 0);
     let out_path = Path::new(target_zip_path);
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建临时更新目录失败: {}", e))?;

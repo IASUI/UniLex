@@ -66,6 +66,7 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -78,15 +79,53 @@
                          Severity="Informational"
                          Title="发现 UniLex 新版本">
                     <InfoBar.ActionButton>
-                        <Button x:Name="ApplyAppUpdateBtn"
-                                Content="立即更新"
-                                Style="{ThemeResource AccentButtonStyle}"
-                                Click="ApplyAppUpdate_Click" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button x:Name="ApplyAppUpdateBtn"
+                                    Content="立即更新"
+                                    Style="{ThemeResource AccentButtonStyle}"
+                                    Click="ApplyAppUpdate_Click" />
+                            <Button x:Name="ApplyAppUpdateMirrorBtn"
+                                    Content="镜像更新"
+                                    Click="ApplyAppUpdateMirror_Click" />
+                            <Button x:Name="OpenReleaseBtn"
+                                    Content="浏览器下载"
+                                    Click="OpenReleasePage_Click" />
+                        </StackPanel>
                     </InfoBar.ActionButton>
                 </InfoBar>
 
+                <!-- 全局实时下载/部署进度条（所有页面顶部可见，带实时速率、百分比与取消按钮） -->
+                <Border x:Name="TaskProgressBanner"
+                        Grid.Row="1"
+                        Margin="24,8,24,0"
+                        Padding="14,10"
+                        CornerRadius="8"
+                        Visibility="Collapsed"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <StackPanel Spacing="6">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock x:Name="TaskStageText" Text="正在处理..." FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="TaskStatsText" Text="" FontSize="12" Opacity="0.72" />
+                            </StackPanel>
+                            <Button x:Name="CancelTaskBtn"
+                                    Grid.Column="1"
+                                    Content="取消"
+                                    VerticalAlignment="Center"
+                                    Click="CancelTask_Click" />
+                        </Grid>
+                        <ProgressBar x:Name="TaskProgressBar" Minimum="0" Maximum="100" Value="0" IsIndeterminate="True" />
+                    </StackPanel>
+                </Border>
+
                 <!-- ==================== 页面 1：汉化部署 ==================== -->
-                <ScrollViewer x:Name="DeployPage" Grid.Row="1" Padding="24,16,24,24" Visibility="Visible">
+                <ScrollViewer x:Name="DeployPage" Grid.Row="2" Padding="24,16,24,24" Visibility="Visible">
                     <StackPanel Spacing="16" MaxWidth="1120" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="2">
                             <TextBlock Text="Unity 游戏汉化部署" Style="{ThemeResource SubtitleTextBlockStyle}" />
@@ -336,7 +375,7 @@
                 </ScrollViewer>
 
                 <!-- ==================== 页面 2：缓存与游戏库 ==================== -->
-                <ScrollViewer x:Name="CachePage" Grid.Row="1" Padding="24,16,24,24" Visibility="Collapsed">
+                <ScrollViewer x:Name="CachePage" Grid.Row="2" Padding="24,16,24,24" Visibility="Collapsed">
                     <StackPanel Spacing="16" MaxWidth="980" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="2">
                             <TextBlock Text="本地缓存与已管理游戏" Style="{ThemeResource SubtitleTextBlockStyle}" />
@@ -388,7 +427,7 @@
                 </ScrollViewer>
 
                 <!-- ==================== 页面 3：设置与关于 ==================== -->
-                <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Padding="24,16,24,24" Visibility="Collapsed">
+                <ScrollViewer x:Name="SettingsPage" Grid.Row="2" Padding="24,16,24,24" Visibility="Collapsed">
                     <StackPanel Spacing="16" MaxWidth="780" HorizontalAlignment="Stretch">
                         <TextBlock Text="设置与关于" Style="{ThemeResource SubtitleTextBlockStyle}" />
 

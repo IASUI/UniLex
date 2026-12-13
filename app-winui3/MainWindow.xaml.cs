@@ -96,10 +96,68 @@ public sealed partial class MainWindow : Window
         RootGrid.ActualThemeChanged += (_, _) => SyncTitleBarColors();
         SyncTitleBarColors();
 
+        // 注册 Rust 实时下载/解压进度回调
+        NativeCore.EnableProgressCallback();
+        NativeCore.ProgressChanged += OnNativeProgressChanged;
+        this.Closed += (_, _) => NativeCore.ProgressChanged -= OnNativeProgressChanged;
+
         // 初始刷新缓存状态与游戏历史，并静默检查软件更新
         _ = RefreshCacheInfoAsync();
         RenderGamesHistory();
         _ = CheckAppUpdateAsync(silentIfLatest: true);
+    }
+
+    private void OnNativeProgressChanged(string stage, ulong downloaded, ulong total, ulong speedBps)
+    {
+        this.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_isBusy) return;
+
+            TaskProgressBanner.Visibility = Visibility.Visible;
+            TaskStageText.Text = string.IsNullOrEmpty(stage) ? "正在处理..." : stage;
+
+            if (total > 0)
+            {
+                double pct = Math.Min(100.0, downloaded * 100.0 / total);
+                TaskProgressBar.IsIndeterminate = false;
+                TaskProgressBar.Value = pct;
+                WorkProgress.IsIndeterminate = false;
+                WorkProgress.Value = pct;
+
+                // 解压阶段 total 是文件数量（speedBps == 0 且 stage 含“解压”），下载阶段按字节格式化
+                if (stage.Contains("解压", StringComparison.Ordinal))
+                {
+                    TaskStatsText.Text = $"{downloaded} / {total} 项  ·  {pct:F0}%";
+                }
+                else
+                {
+                    var speedPart = speedBps > 0 ? $"  ·  {FormatBytes(speedBps)}/s" : "";
+                    TaskStatsText.Text = $"{FormatBytes(downloaded)} / {FormatBytes(total)}  ·  {pct:F0}%{speedPart}";
+                }
+            }
+            else
+            {
+                TaskProgressBar.IsIndeterminate = true;
+                WorkProgress.IsIndeterminate = true;
+                if (downloaded > 0)
+                {
+                    var speedPart = speedBps > 0 ? $"  ·  {FormatBytes(speedBps)}/s" : "";
+                    TaskStatsText.Text = $"已下载 {FormatBytes(downloaded)}{speedPart}";
+                }
+                else
+                {
+                    TaskStatsText.Text = "正在等待服务器响应（已自动启用 Windows 系统代理，超时 20 秒自动中断）";
+                }
+            }
+        });
+    }
+
+    private void CancelTask_Click(object sender, RoutedEventArgs e)
+    {
+        CancelTaskBtn.IsEnabled = false;
+        TaskStageText.Text = "正在取消当前操作...";
+        NativeCore.CancelCurrentOperation();
+        AppendLog("正在取消当前下载/部署任务...");
     }
 
     private static string ResolveInstallRoot()
@@ -889,6 +947,7 @@ public sealed partial class MainWindow : Window
                         : $"当前版本 v{CurrentVersion}，点击“立即更新”将自动下载 {info.AssetName} 并重启应用。";
                     AppUpdateBar.Severity = InfoBarSeverity.Informational;
                     ApplyAppUpdateBtn.IsEnabled = !string.IsNullOrEmpty(info.DownloadUrl);
+                    ApplyAppUpdateMirrorBtn.IsEnabled = !string.IsNullOrEmpty(info.DownloadUrl);
                     AppUpdateBar.IsOpen = true;
                     AppendLog($"检测到 UniLex 新版本: {info.LatestVersion} (当前 v{CurrentVersion})");
                 }
@@ -917,25 +976,46 @@ public sealed partial class MainWindow : Window
 
     private async void ApplyAppUpdate_Click(object sender, RoutedEventArgs e)
     {
+        var mirror = MirrorBox.Text?.Trim() ?? string.Empty;
+        await RunAppUpdateDownloadAsync(mirror);
+    }
+
+    private async void ApplyAppUpdateMirror_Click(object sender, RoutedEventArgs e)
+    {
+        await RunAppUpdateDownloadAsync("https://ghfast.top/");
+    }
+
+    private void OpenReleasePage_Click(object sender, RoutedEventArgs e)
+    {
+        var url = !string.IsNullOrEmpty(_pendingAppUpdate?.HtmlUrl)
+            ? _pendingAppUpdate.HtmlUrl
+            : $"https://github.com/{RepoOwner}/{RepoName}/releases/latest";
+        OpenInExplorer(url);
+    }
+
+    private async Task RunAppUpdateDownloadAsync(string mirror)
+    {
         if (_pendingAppUpdate is null || string.IsNullOrEmpty(_pendingAppUpdate.DownloadUrl)) return;
 
         var updateUrl = _pendingAppUpdate.DownloadUrl;
-        var mirror = MirrorBox.Text?.Trim() ?? string.Empty;
-        // 临时更新目录同样放在程序目录 cache\_update 下，升级完成后自动清理，不污染 C 盘
         var updateTempRoot = Path.Combine(_cacheDir, "_update");
         var zipPath = Path.Combine(updateTempRoot, "UniLex-update.zip");
+        var routeLabel = string.IsNullOrEmpty(mirror) ? "系统网络/代理" : $"镜像 {mirror}";
 
-        SetBusy(true, $"正在下载 UniLex {_pendingAppUpdate.LatestVersion} 更新包...");
+        SetBusy(true, $"正在通过 {routeLabel} 下载 UniLex {_pendingAppUpdate.LatestVersion} 更新包...");
         try
         {
             var res = await Task.Run(() => NativeCore.DownloadAppUpdate(updateUrl, mirror, zipPath));
             if (!res.Ok)
             {
                 AppendLog($"下载应用更新失败: {res.Error}");
+                AppUpdateBar.Severity = InfoBarSeverity.Warning;
+                AppUpdateBar.Message = $"下载失败：{res.Error}（可点击“镜像更新”或“浏览器下载”）";
+                AppUpdateBar.IsOpen = true;
                 return;
             }
 
-            AppendLog("更新包下载校验完成，正在覆盖替换并重启 UniLex...");
+            AppendLog("更新包下载校验完成，正在启动替换脚本并重启 UniLex...");
             LaunchSelfUpdateScript(updateTempRoot, zipPath);
             Application.Current.Exit();
         }
@@ -959,6 +1039,7 @@ public sealed partial class MainWindow : Window
 
         var currentPid = Environment.ProcessId;
         var scriptPath = Path.Combine(updateTempRoot, "apply-update.ps1");
+        var logPath = Path.Combine(_cacheDir, "update.log");
 
         static string EscapePsSingleQuote(string s) => s.Replace("'", "''");
 
@@ -969,22 +1050,68 @@ public sealed partial class MainWindow : Window
             $installRoot = '{{EscapePsSingleQuote(_installRoot)}}'
             $exeFile = '{{EscapePsSingleQuote(exePath)}}'
             $tempRoot = '{{EscapePsSingleQuote(updateTempRoot)}}'
+            $logFile = '{{EscapePsSingleQuote(logPath)}}'
             $stageDir = Join-Path $tempRoot 'stage'
 
+            function Write-UpdateLog([string]$msg) {
+                $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg"
+                Add-Content -Path $logFile -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
+            }
+
             try {
-                Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue
-            } catch {}
-            Start-Sleep -Milliseconds 600
+                Write-UpdateLog "Starting UniLex self-update. PID=$pidToWait, Root=$installRoot"
+                try {
+                    Wait-Process -Id $pidToWait -Timeout 20 -ErrorAction SilentlyContinue
+                } catch {}
 
-            if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
-            Expand-Archive -Path $zipFile -DestinationPath $stageDir -Force
-            $wrapped = Join-Path $stageDir 'UniLex'
-            $sourceDir = if (Test-Path (Join-Path $wrapped 'UniLex.exe')) { $wrapped } else { $stageDir }
+                # 确保同一安装目录下的 UniLex.App 进程全部退出释放文件锁
+                for ($w = 0; $w -lt 15; $w++) {
+                    $running = Get-Process -Name 'UniLex.App' -ErrorAction SilentlyContinue | Where-Object {
+                        try { $_.Path -and $_.Path.StartsWith($installRoot, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
+                    }
+                    if (-not $running) { break }
+                    Start-Sleep -Milliseconds 400
+                }
+                Start-Sleep -Milliseconds 500
 
-            Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installRoot -Recurse -Force
-            Start-Process -FilePath $exeFile -WorkingDirectory $installRoot
-            Start-Sleep -Milliseconds 300
-            Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+                Write-UpdateLog "Extracting $zipFile to $stageDir"
+                if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+                Expand-Archive -Path $zipFile -DestinationPath $stageDir -Force
+
+                $wrapped = Join-Path $stageDir 'UniLex'
+                $sourceDir = if (Test-Path (Join-Path $wrapped 'UniLex.exe')) { $wrapped } else { $stageDir }
+                Write-UpdateLog "Copying files from $sourceDir to $installRoot"
+
+                $copied = $false
+                $lastErr = $null
+                for ($attempt = 1; $attempt -le 8; $attempt++) {
+                    try {
+                        Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installRoot -Recurse -Force
+                        $copied = $true
+                        break
+                    } catch {
+                        $lastErr = $_
+                        Write-UpdateLog "Copy attempt $attempt failed: $($_.Exception.Message)"
+                        Start-Sleep -Milliseconds 800
+                    }
+                }
+                if (-not $copied) {
+                    throw "替换文件失败（可能仍有文件被占用）: $($lastErr.Exception.Message)"
+                }
+
+                Write-UpdateLog "Launching updated $exeFile"
+                Start-Process -FilePath $exeFile -WorkingDirectory $installRoot
+                Start-Sleep -Milliseconds 500
+                Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+                Write-UpdateLog "Update completed successfully."
+            } catch {
+                $errMsg = $_.Exception.Message
+                Write-UpdateLog "FATAL ERROR: $errMsg"
+                try {
+                    $wshell = New-Object -ComObject WScript.Shell
+                    $wshell.Popup("UniLex 自动更新替换失败：`n$errMsg`n`n详细日志已保存至：`n$logFile", 0, "UniLex 更新失败", 16) | Out-Null
+                } catch {}
+            }
             """;
 
         File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
@@ -1074,6 +1201,19 @@ public sealed partial class MainWindow : Window
     {
         _isBusy = busy;
         WorkProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        TaskProgressBanner.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+
+        if (busy)
+        {
+            TaskStageText.Text = statusLog ?? "正在处理...";
+            TaskStatsText.Text = "正在初始化...";
+            TaskProgressBar.IsIndeterminate = true;
+            TaskProgressBar.Value = 0;
+            WorkProgress.IsIndeterminate = true;
+            WorkProgress.Value = 0;
+            CancelTaskBtn.IsEnabled = true;
+        }
+
         PickFolderBtn.IsEnabled = !busy;
         DetectBtn.IsEnabled = !busy;
         InstallBtn.IsEnabled = !busy;
@@ -1082,7 +1222,9 @@ public sealed partial class MainWindow : Window
         CheckAppUpdateBtn.IsEnabled = !busy;
         ClearCacheBtn.IsEnabled = !busy;
         RefreshCacheBtn.IsEnabled = !busy;
-        ApplyAppUpdateBtn.IsEnabled = !busy && !string.IsNullOrEmpty(_pendingAppUpdate?.DownloadUrl);
+        bool canUpdate = !busy && !string.IsNullOrEmpty(_pendingAppUpdate?.DownloadUrl);
+        ApplyAppUpdateBtn.IsEnabled = canUpdate;
+        ApplyAppUpdateMirrorBtn.IsEnabled = canUpdate;
 
         if (!string.IsNullOrEmpty(statusLog))
         {

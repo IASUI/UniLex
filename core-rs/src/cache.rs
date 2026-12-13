@@ -1,4 +1,5 @@
 use crate::github::{apply_mirror, UpdateInfo};
+use crate::progress::{self, download_bytes_with_progress};
 use reqwest::blocking::Client;
 use serde::Serialize;
 use std::fs::{self, File};
@@ -89,26 +90,15 @@ pub fn get_or_download_zip(
     let cached_path = pkg_dir.join(&filename);
 
     if is_valid_zip_file(&cached_path) {
+        progress::report(&format!("命中本地缓存: {}", filename), 0, 0, 0);
         return Ok((cached_path, true));
     }
 
     let final_url = apply_mirror(original_url, mirror_prefix);
-    let resp = client
-        .get(&final_url)
-        .send()
-        .map_err(|e| format!("下载失败 ({}): {}", final_url, e))?;
+    let bytes = download_bytes_with_progress(client, &final_url, &filename)?;
 
-    if !resp.status().is_success() {
-        return Err(format!(
-            "下载失败 (HTTP {}): {}",
-            resp.status().as_u16(),
-            final_url
-        ));
-    }
-
-    let bytes = resp
-        .bytes()
-        .map_err(|e| format!("读取下载数据流失败: {}", e))?;
+    progress::check_cancelled()?;
+    progress::report(&format!("正在校验并写入本地缓存: {}", filename), 0, 0, 0);
 
     // 校验 ZIP 合法性后再落盘
     let archive = ZipArchive::new(Cursor::new(&bytes))

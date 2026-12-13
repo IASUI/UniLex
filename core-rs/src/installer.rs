@@ -3,6 +3,7 @@ use crate::cache::{
 };
 use crate::detector::detect_unity_game;
 use crate::github::{apply_mirror, build_download_client, check_github_updates};
+use crate::progress::{self, download_bytes_with_progress};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -38,6 +39,9 @@ fn default_true() -> bool {
 }
 
 pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
+    progress::reset_cancel();
+    progress::report("正在识别 Unity 游戏目录...", 0, 0, 0);
+
     let info = detect_unity_game(&cfg.game_dir)?;
     if info.backend == "NotUnity" {
         return Err("未检测到 Unity 游戏特征文件（缺少 GameAssembly.dll 或 *_Data/Managed 目录）".into());
@@ -50,6 +54,8 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
     };
 
     // 获取最新 Release 信息；若成功则写入本地缓存，若断网/限流则尝试回退到本地离线元数据
+    progress::check_cancelled()?;
+    progress::report("正在获取 BepInEx 与 XUnity 版本信息...", 0, 0, 0);
     let mut offline_fallback_used = false;
     let updates = match check_github_updates() {
         Ok(u) => {
@@ -254,10 +260,15 @@ pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
 }
 
 fn extract_zip_file(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    let name = zip_path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     let file = File::open(zip_path).map_err(|e| format!("打开缓存 ZIP 失败: {}", e))?;
     let mut archive =
         ZipArchive::new(file).map_err(|e| format!("无效的 ZIP 压缩包: {}", e))?;
-    extract_archive(&mut archive, dest)
+    extract_archive(&mut archive, dest, &name)
 }
 
 fn download_and_extract_memory(
@@ -265,33 +276,24 @@ fn download_and_extract_memory(
     url: &str,
     dest: &Path,
 ) -> Result<(), String> {
-    let resp = client
-        .get(url)
-        .send()
-        .map_err(|e| format!("下载失败 ({}): {}", url, e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!(
-            "下载失败 (HTTP {}): {}",
-            resp.status().as_u16(),
-            url
-        ));
-    }
-
-    let bytes = resp
-        .bytes()
-        .map_err(|e| format!("读取响应流失败: {}", e))?;
-
+    let bytes = download_bytes_with_progress(client, url, "插件压缩包")?;
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("无效的 ZIP 压缩包: {}", e))?;
-    extract_archive(&mut archive, dest)
+    extract_archive(&mut archive, dest, "插件压缩包")
 }
 
 fn extract_archive<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     dest: &Path,
+    label: &str,
 ) -> Result<(), String> {
+    let total = archive.len() as u64;
+    let stage = format!("正在解压 {}", label);
     for i in 0..archive.len() {
+        progress::check_cancelled()?;
+        if i % 4 == 0 || i + 1 == archive.len() {
+            progress::report(&stage, (i + 1) as u64, total, 0);
+        }
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
         let outpath = match file.enclosed_name() {
             Some(path) => dest.join(path),
