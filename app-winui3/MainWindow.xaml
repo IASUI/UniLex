@@ -1398,6 +1398,33 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- 数据与缓存存储目录（自定义 + 自动迁移 + 迁入保留） -->
+                            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="16,13">
+                                <Grid ColumnSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="36" Height="36" CornerRadius="8" Background="#2410B981" VerticalAlignment="Center">
+                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B7;" FontSize="16" Foreground="#34D399" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="数据与缓存存储目录" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="DataDirDisplayText"
+                                                   Text="默认目录（更改后自动迁移数据，迁入已有目录可保留原配置）"
+                                                   FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button x:Name="ChangeDataDirBtn" Content="更改目录并迁移" Padding="10,5" FontSize="12" Click="ChangeDataDir_Click" />
+                                        <Button x:Name="ResetDataDirBtn" Content="恢复默认" Padding="10,5" FontSize="12" Click="ResetDataDir_Click" Visibility="Collapsed" />
+                                        <Button Content="打开" Padding="10,5" FontSize="12" Click="OpenDataDir_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
                             <!-- 软件更新通道（独立 Win11 设置卡片） -->
                             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -1530,13 +1557,6 @@
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE713;" FontSize="14" />
                                                 <TextBlock Text="打开配置目录" />
-                                            </StackPanel>
-                                        </Button>
-                                        <Button Click="MigrateOldDir_Click"
-                                                ToolTipService.ToolTip="从旧版本或其他位置的 UniLex 目录一键导入配置、游戏库与插件缓存">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B5;" FontSize="14" />
-                                                <TextBlock Text="迁移旧目录数据" />
                                             </StackPanel>
                                         </Button>
                                         <HyperlinkButton Content="GitHub 开源仓库" NavigateUri="https://github.com/IASUI/UniLex" />
