@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Determine release version
         id: ver
@@ -139,12 +141,42 @@ jobs:
             dist/UniLex-Portable-win-x64.zip
             dist/SHA256SUMS.txt
 
+      - name: Prepare Release Notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notesFile = "dist/RELEASE_NOTES.md"
+          $extracted = ""
+
+          if (Test-Path "CHANGELOG.md") {
+            $raw = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+            $escaped = [regex]::Escape($tag)
+            $m = [regex]::Match($raw, "(?ms)^##\s+$escaped\b[^\r\n]*\r?\n(.*?)(?=^##\s+|\z)")
+            if ($m.Success) {
+              $extracted = $m.Groups[1].Value.Trim()
+            }
+          }
+
+          if ([string]::IsNullOrWhiteSpace($extracted)) {
+            $prevTag = git describe --tags --abbrev=0 "$tag^" 2>$null
+            if ($prevTag) {
+              $commits = git log "$prevTag..$tag" --pretty=format:"- %s (%h)"
+            } else {
+              $commits = git log $tag --pretty=format:"- %s (%h)"
+            }
+            $extracted = "### 更新内容`n`n" + ($commits -join "`n")
+          }
+
+          $footer = "`n`n---`n### 下载说明`n- **标准安装版（推荐）**：``UniLex-Setup-win-x64.exe``（免管理员安装，自动创建快捷方式与卸载项）`n- **精简绿色版**：``UniLex-Portable-win-x64.zip``（解压即用，内置 ``UniLex/`` 目录）`n- **运行依赖**：Windows 10/11 x64，复用系统 .NET 8 Desktop Runtime 与 Windows App Runtime 1.7"
+          Set-Content -Path $notesFile -Value ($extracted + $footer) -Encoding UTF8
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: "UniLex ${{ github.ref_name }}"
-          generate_release_notes: true
+          body_path: dist/RELEASE_NOTES.md
           files: |
             dist/UniLex-Setup-win-x64.exe
             dist/UniLex-Portable-win-x64.zip
