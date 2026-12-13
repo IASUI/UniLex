@@ -35,20 +35,26 @@ jobs:
         run: |
           $isTag = "${{ github.ref }}".StartsWith("refs/tags/v")
           $buildStandalone = $isTag -or ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.build_standalone }}" -ne "false")
+          $isPre = $false
           if ($isTag) {
             $tag = "${{ github.ref_name }}"
+            $isPre = $tag -match '-(alpha|beta|rc)'
             $clean = $tag.TrimStart('v', 'V').Split('-')[0]
             if ($clean -match '^\d+\.\d+\.\d+$') {
               "version=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "base_tag=v$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             } else {
-              "version=1.4.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "version=1.5.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
               "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              "base_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             }
           } else {
-            "version=1.4.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "version=1.5.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             "tag=dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            "base_tag=dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
+          "prerelease=$($isPre.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "build_standalone=$($buildStandalone.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Setup Rust
@@ -222,15 +228,20 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
+          $baseTag = "${{ steps.ver.outputs.base_tag }}"
+          $isPre = "${{ steps.ver.outputs.prerelease }}" -eq "true"
           $notesFile = "dist/RELEASE_NOTES.md"
           $extracted = ""
 
           if (Test-Path "CHANGELOG.md") {
             $raw = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
-            $escaped = [regex]::Escape($tag)
-            $m = [regex]::Match($raw, "(?ms)^##\s+$escaped\b[^\r\n]*\r?\n(.*?)(?=^##\s+|\z)")
-            if ($m.Success) {
-              $extracted = $m.Groups[1].Value.Trim()
+            foreach ($candidate in @($tag, $baseTag)) {
+              $escaped = [regex]::Escape($candidate)
+              $m = [regex]::Match($raw, "(?ms)^##\s+$escaped\b[^\r\n]*\r?\n(.*?)(?=^##\s+|\z)")
+              if ($m.Success) {
+                $extracted = $m.Groups[1].Value.Trim()
+                break
+              }
             }
           }
 
@@ -244,17 +255,39 @@ jobs:
             $extracted = "### 更新内容`n`n" + ($commits -join "`n")
           }
 
+          $preBanner = if ($isPre) {
+            "> [!NOTE]`n> 当前为预发布测试版（Pre-release），供提前尝鲜与验证；正式稳定版 ``$baseTag`` 发布后本预发布版将自动清理下线。`n`n"
+          } else {
+            ""
+          }
+
           $footer = "`n`n---`n### 下载说明`n- **标准安装版（推荐）**：``UniLex-Setup-win-x64.exe``（约 9 MB，自动检测并按需在线补装 .NET 8 与 Windows App Runtime 1.7，已装则直接跳过）`n- **零依赖独立绿色版**：``UniLex-Standalone-win-x64.zip``（内置完整运行库，无需安装任何环境，解压即用）`n- **精简绿色版**：``UniLex-Portable-win-x64.zip``（约 12 MB，适合已装运行库的用户与在线增量更新）"
-          Set-Content -Path $notesFile -Value ($extracted + $footer) -Encoding UTF8
+          Set-Content -Path $notesFile -Value ($preBanner + $extracted + $footer) -Encoding UTF8
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: "UniLex ${{ github.ref_name }}"
+          prerelease: ${{ steps.ver.outputs.prerelease == 'true' }}
           body_path: dist/RELEASE_NOTES.md
           files: |
             dist/UniLex-Setup-win-x64.exe
             dist/UniLex-Portable-win-x64.zip
             dist/UniLex-Standalone-win-x64.zip
             dist/SHA256SUMS.txt
+
+      - name: Cleanup Superseded Pre-releases on Stable Release
+        if: startsWith(github.ref, 'refs/tags/v') && steps.ver.outputs.prerelease != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $baseTag = "${{ steps.ver.outputs.base_tag }}"
+          $releases = gh release list --limit 50 --json tagName,isPrerelease | ConvertFrom-Json
+          foreach ($rel in $releases) {
+            if ($rel.isPrerelease -and $rel.tagName -like "$baseTag-*") {
+              Write-Host "Cleaning up superseded pre-release: $($rel.tagName)"
+              gh release delete $rel.tagName --cleanup-tag --yes
+            }
+          }

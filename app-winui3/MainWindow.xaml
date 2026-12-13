@@ -829,19 +829,34 @@
                                             <TextBox x:Name="CfgOverrideFontBox" Grid.Column="1" Width="168" PlaceholderText="Unity 5+ 可填" VerticalAlignment="Center" />
                                         </Grid>
 
-                                        <Grid Grid.Column="0" Grid.Row="2" Grid.ColumnSpan="2" ColumnSpacing="8">
+                                        <Grid Grid.Column="0" Grid.Row="2" ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                <TextBlock Text="TMP 回退中文字体" FontSize="13" VerticalAlignment="Center" />
-                                                <Button Tag="Behaviour|FallbackFontTextMeshPro" Click="HelpInfo_Click" Padding="4,2" Background="Transparent" BorderThickness="0"
-                                                        ToolTipService.ToolTip="仅当游戏使用 TextMeshPro 且出现方块「□□」时填写字体资源名">
+                                                <TextBlock Text="自动防 TMP 方块字" FontSize="13" VerticalAlignment="Center" />
+                                                <Button Tag="UniLex|AutoInstallTmpFont" Click="HelpInfo_Click" Padding="4,2" Background="Transparent" BorderThickness="0"
+                                                        ToolTipService.ToolTip="检测到 TextMeshPro 且未手动填字体时，自动下载缓存官方中文回退字体包并按 Unity 版本匹配安装">
                                                     <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
                                                 </Button>
                                             </StackPanel>
-                                            <TextBox x:Name="CfgTmpFontBox" Grid.Column="1" Width="220" PlaceholderText="如 arialuni_sdf_u2019（可选）" VerticalAlignment="Center" />
+                                            <ToggleSwitch x:Name="CfgAutoTmpFontToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <Grid Grid.Column="1" Grid.Row="2" ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock Text="自定义 TMP 字体" FontSize="13" VerticalAlignment="Center" />
+                                                <Button Tag="Behaviour|FallbackFontTextMeshPro" Click="HelpInfo_Click" Padding="4,2" Background="Transparent" BorderThickness="0"
+                                                        ToolTipService.ToolTip="留空将由上方开关全自动匹配；仅需手动指定第三方字体包时填写">
+                                                    <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
+                                                </Button>
+                                            </StackPanel>
+                                            <TextBox x:Name="CfgTmpFontBox" Grid.Column="1" Width="168" PlaceholderText="留空自动匹配" VerticalAlignment="Center" />
                                         </Grid>
                                     </Grid>
                                 </StackPanel>

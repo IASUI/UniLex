@@ -124,6 +124,74 @@ pub fn get_or_download_zip(
     Ok((cached_path, false))
 }
 
+fn is_valid_archive_magic(path: &Path) -> bool {
+    let mut f = match File::open(path) {
+        Ok(f) => f,
+        Err(_) => return false,
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if len < 64 {
+        return false;
+    }
+    let mut header = [0u8; 6];
+    if std::io::Read::read_exact(&mut f, &mut header).is_err() {
+        return false;
+    }
+    // ZIP: PK\x03\x04  |  7z: 37 7A BC AF 27 1C
+    (header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04)
+        || header == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]
+}
+
+/// 缓存通用归档文件（支持 .7z 与 .zip，例如官方 TMP 字体资源包），同一版本只下载一次
+pub fn get_or_download_archive(
+    client: &Client,
+    original_url: &str,
+    mirror_prefix: &str,
+    cache_root: &Path,
+) -> Result<(PathBuf, bool), String> {
+    let pkg_dir = packages_dir(cache_root);
+    fs::create_dir_all(&pkg_dir).map_err(|e| format!("创建本地缓存目录失败: {}", e))?;
+
+    let filename = extract_asset_filename(original_url);
+    let cached_path = pkg_dir.join(&filename);
+
+    if is_valid_archive_magic(&cached_path) {
+        progress::report(&format!("命中本地缓存: {}", filename), 0, 0, 0);
+        return Ok((cached_path, true));
+    }
+
+    let final_url = apply_mirror(original_url, mirror_prefix);
+    let bytes = download_bytes_with_progress(client, &final_url, &filename)?;
+
+    progress::check_cancelled()?;
+    progress::report(&format!("正在校验并写入本地缓存: {}", filename), 0, 0, 0);
+
+    if bytes.len() < 64 {
+        return Err(format!("下载的归档文件过小或损坏: {}", filename));
+    }
+    let is_zip = bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04;
+    let is_7z = bytes[..6] == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];
+    if !is_zip && !is_7z {
+        return Err(format!("下载的文件不是有效的 .7z / .zip 归档: {}", filename));
+    }
+
+    let part_path = pkg_dir.join(format!("{}.part", filename));
+    {
+        let mut f = File::create(&part_path)
+            .map_err(|e| format!("创建缓存临时文件失败: {}", e))?;
+        f.write_all(&bytes)
+            .map_err(|e| format!("写入缓存文件失败: {}", e))?;
+    }
+
+    if cached_path.exists() {
+        let _ = fs::remove_file(&cached_path);
+    }
+    fs::rename(&part_path, &cached_path)
+        .map_err(|e| format!("保存本地缓存文件失败: {}", e))?;
+
+    Ok((cached_path, false))
+}
+
 pub fn get_cache_info(cache_dir: &str) -> Result<CacheInfo, String> {
     let trimmed = cache_dir.trim();
     if trimmed.is_empty() {

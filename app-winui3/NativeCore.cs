@@ -21,6 +21,7 @@ public sealed record InstallRequest(
     [property: JsonPropertyName("target_lang")] string TargetLang,
     [property: JsonPropertyName("mirror_prefix")] string MirrorPrefix,
     [property: JsonPropertyName("fallback_tmp_font")] string FallbackTmpFont,
+    [property: JsonPropertyName("auto_install_tmp_font")] bool AutoInstallTmpFont,
     [property: JsonPropertyName("force_reinstall_bepinex")] bool ForceReinstallBepInEx,
     [property: JsonPropertyName("cache_dir")] string CacheDir,
     [property: JsonPropertyName("loader_mode")] string LoaderMode,

@@ -39,6 +39,8 @@ pub struct UpdateInfo {
     pub xunity_melon_url: String,
     #[serde(default)]
     pub xunity_melon_il2cpp_url: String,
+    #[serde(default)]
+    pub tmp_font_bundle_url: String,
     pub bepinex5_version: String,
     pub bepinex5_x64_url: String,
     pub bepinex5_x86_url: String,
@@ -470,6 +472,7 @@ pub fn check_github_updates() -> Result<UpdateInfo, String> {
             &["XUnity.AutoTranslator-MelonMod-IL2CPP", ".zip"],
             &[],
         ),
+        tmp_font_bundle_url: find_asset_url(&xunity.assets, &["TMP_Font_AssetBundles"], &[]),
         bepinex5_version: bepinex5.tag_name,
         bepinex5_x64_url: find_asset_url(&bepinex5.assets, &["win_x64", ".zip"], &[]),
         bepinex5_x86_url: find_asset_url(&bepinex5.assets, &["win_x86", ".zip"], &[]),

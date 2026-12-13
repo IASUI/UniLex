@@ -123,7 +123,7 @@ Unity 4.x 时代的旧版 `mono.dll` 不兼容最新版 BepInEx 5.4.23（Doorsto
 <details>
 <summary><b>3. 游戏中中文显示为方块「□□」怎么办？</b></summary>
 
-这通常发生在采用 **TextMeshPro** 的游戏中（顶部状态条会提示 `含 TMP`）。将适配该游戏 Unity 版本的中文 TMP 字体资源包（如 `arialuni_sdf_u2019`）放入游戏根目录，再在「XUnity 参数配置 → TMP 回退中文字体」中填入文件名并保存即可。
+UniLex 默认已开启 **「自动防 TMP 方块字」**：部署包含 TextMeshPro 的游戏时，工具会自动从 XUnity 官方 Release 下载并本地缓存 `TMP_Font_AssetBundles`（仅下载一次、全游戏复用），按游戏的精确 Unity 版本提取适配的中文 SDF 回退字体并自动写入 `FallbackFontTextMeshPro`。如需使用第三方自定义字体包，也可以在「XUnity 参数配置 → 自定义 TMP 字体」中手动指定。
 </details>
 
 <details>

@@ -42,6 +42,7 @@ internal sealed class UserSettings
     public bool ReloadTranslationsOnFileChange { get; set; } = true;
     public string OverrideFont { get; set; } = "";
     public string FallbackTmpFont { get; set; } = "";
+    public bool AutoInstallTmpFont { get; set; } = true;
     public bool EnableUgui { get; set; } = true;
     public bool EnableNgui { get; set; } = true;
     public bool EnableTmp { get; set; } = true;
@@ -610,6 +611,7 @@ public sealed partial class MainWindow : Window
             CfgLineSpacingBox.Text = s.LineSpacingScale;
             CfgOverrideFontBox.Text = s.OverrideFont;
             CfgTmpFontBox.Text = s.FallbackTmpFont;
+            CfgAutoTmpFontToggle.IsOn = s.AutoInstallTmpFont;
             CfgTextGetterToggle.IsOn = s.TextGetterCompat;
             CfgImguiToggle.IsOn = s.EnableImgui;
             CfgUguiToggle.IsOn = s.EnableUgui;
@@ -1089,6 +1091,7 @@ public sealed partial class MainWindow : Window
             TargetLang: TargetLangBox.SelectedItem?.ToString() ?? "zh-CN",
             MirrorPrefix: MirrorBox.Text?.Trim() ?? string.Empty,
             FallbackTmpFont: CfgTmpFontBox?.Text?.Trim() ?? string.Empty,
+            AutoInstallTmpFont: CfgAutoTmpFontToggle?.IsOn ?? true,
             ForceReinstallBepInEx: ForceReinstallCheck.IsChecked == true,
             CacheDir: _cacheDir,
             LoaderMode: loaderMode,
@@ -1641,6 +1644,7 @@ public sealed partial class MainWindow : Window
         _settings.ReloadTranslationsOnFileChange = CfgReloadOnChangeToggle.IsOn;
         _settings.OverrideFont = CfgOverrideFontBox.Text?.Trim() ?? "";
         _settings.FallbackTmpFont = CfgTmpFontBox.Text?.Trim() ?? "";
+        _settings.AutoInstallTmpFont = CfgAutoTmpFontToggle.IsOn;
         _settings.EnableUgui = CfgUguiToggle.IsOn;
         _settings.EnableNgui = CfgNguiToggle.IsOn;
         _settings.EnableTmp = CfgTmpToggle.IsOn;
