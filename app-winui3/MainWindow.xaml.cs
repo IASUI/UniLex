@@ -765,6 +765,7 @@ public sealed partial class MainWindow : Window
                     ApplyGameIniToConfigControls(cfgRes.Data);
                 }
                 UpdateConfigPageHeader();
+                RefreshConfigCardInheritanceBadges();
                 RenderAllIniEntries(IniSearchBox?.Text ?? "");
             }
         }
@@ -844,6 +845,8 @@ public sealed partial class MainWindow : Window
         ConfigFooterStatusText.Text = _editingGlobalScope
             ? "当前编辑：全局默认模板（保存后将自动同步更新所有跟随全局的游戏 Config.ini）"
             : "当前编辑：单游戏独立配置（仅改动项标记为单游戏覆盖，其余项随全局自动同步）";
+
+        RefreshConfigCardInheritanceBadges();
     }
 
     private void CfgTabCommon_Click(object sender, RoutedEventArgs e) => SelectConfigTab(0);
@@ -965,18 +968,116 @@ public sealed partial class MainWindow : Window
     {
         if (_isInitializing) return;
         UpdateAdvancedSummary();
+        RefreshConfigCardInheritanceBadges();
     }
 
     private void CfgSplitCharsBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
         if (_isInitializing) return;
         UpdateAdvancedSummary();
+        RefreshConfigCardInheritanceBadges();
     }
 
     private void CfgLineSpacingBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_isInitializing) return;
         UpdateAdvancedSummary();
+        RefreshConfigCardInheritanceBadges();
+    }
+
+    private void RefreshConfigCardInheritanceBadges()
+    {
+        if (CfgPanelCommon is null || CfgPanelLayout is null || CfgPanelCapture is null) return;
+
+        bool showBadges = !_editingGlobalScope && _lastGameInfo is not null;
+        HashSet<string>? overridden = null;
+        if (showBadges)
+        {
+            var req = BuildInstallRequest(_lastGameInfo!.GameDir);
+            overridden = new HashSet<string>(ComputeOverriddenKeysAgainstGlobal(req), StringComparer.OrdinalIgnoreCase);
+            if (CfgAutoTmpFontToggle is not null && CfgAutoTmpFontToggle.IsOn != _settings.AutoInstallTmpFont)
+            {
+                overridden.Add("UniLex|AutoInstallTmpFont");
+            }
+        }
+
+        UpdateInheritanceBadgesInTree(CfgPanelCommon, showBadges, overridden);
+        UpdateInheritanceBadgesInTree(CfgPanelLayout, showBadges, overridden);
+        UpdateInheritanceBadgesInTree(CfgPanelCapture, showBadges, overridden);
+    }
+
+    private static void UpdateInheritanceBadgesInTree(DependencyObject parent, bool showBadges, HashSet<string>? overridden)
+    {
+        if (parent is StackPanel sp && sp.Orientation == Orientation.Horizontal)
+        {
+            Button? helpBtn = null;
+            Border? existingBadge = null;
+            foreach (var child in sp.Children)
+            {
+                if (child is Button b && b.Tag is string tag && tag.Contains('|'))
+                {
+                    helpBtn = b;
+                }
+                else if (child is Border br && br.Tag is string btag && btag == "InheritanceBadge")
+                {
+                    existingBadge = br;
+                }
+            }
+
+            if (helpBtn?.Tag is string keyTag)
+            {
+                if (!showBadges)
+                {
+                    if (existingBadge is not null) existingBadge.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    bool isOv = overridden is not null && overridden.Contains(keyTag);
+                    if (existingBadge is null)
+                    {
+                        existingBadge = new Border
+                        {
+                            Tag = "InheritanceBadge",
+                            CornerRadius = new CornerRadius(10),
+                            Padding = new Thickness(7, 1, 7, 1),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(2, 0, 0, 0),
+                            Child = new TextBlock
+                            {
+                                FontSize = 10,
+                                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                            }
+                        };
+                        sp.Children.Add(existingBadge);
+                    }
+
+                    existingBadge.Visibility = Visibility.Visible;
+                    existingBadge.Background = new SolidColorBrush(isOv
+                        ? Color.FromArgb(36, 245, 158, 11)
+                        : Color.FromArgb(28, 6, 182, 212));
+                    if (existingBadge.Child is TextBlock tb)
+                    {
+                        tb.Text = isOv ? "单游戏覆盖" : "跟随全局";
+                        tb.Foreground = new SolidColorBrush(isOv
+                            ? Color.FromArgb(255, 251, 191, 36)
+                            : Color.FromArgb(255, 34, 211, 238));
+                    }
+                }
+                return;
+            }
+        }
+
+        if (parent is Panel panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                UpdateInheritanceBadgesInTree(child, showBadges, overridden);
+            }
+        }
+        else if (parent is Border border && border.Child is not null)
+        {
+            UpdateInheritanceBadgesInTree(border.Child, showBadges, overridden);
+        }
     }
 
     private void IniSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1209,7 +1310,7 @@ public sealed partial class MainWindow : Window
     {
         _isInitializing = true;
         CfgForceWrapToggle.IsOn = true;
-        CfgSplitCharsBox.Value = 28;
+        CfgSplitCharsBox.Value = 0;
         CfgLineSpacingBox.Text = "0.85";
         CfgTextGetterToggle.IsOn = true;
         CfgBatchingToggle.IsOn = true;
@@ -1220,7 +1321,8 @@ public sealed partial class MainWindow : Window
         CfgImguiToggle.IsOn = true;
         _isInitializing = false;
         UpdateAdvancedSummary();
-        ConfigFooterStatusText.Text = "已套用「省心默认」预设，点保存即可生效。";
+        RefreshConfigCardInheritanceBadges();
+        ConfigFooterStatusText.Text = "已套用「省心默认」预设（自动换行不强制断行），点保存即可生效。";
     }
 
     private void PresetVisualNovel_Click(object sender, RoutedEventArgs e)
@@ -1239,6 +1341,7 @@ public sealed partial class MainWindow : Window
         SelectComboValue(FromLangBox, "ja");
         _isInitializing = false;
         UpdateAdvancedSummary();
+        RefreshConfigCardInheritanceBadges();
         ConfigFooterStatusText.Text = "已套用「Galgame / 视觉小说」预设（上限 500 字、26 字断行），点保存生效。";
     }
 
@@ -1257,6 +1360,7 @@ public sealed partial class MainWindow : Window
         CfgImguiToggle.IsOn = false;
         _isInitializing = false;
         UpdateAdvancedSummary();
+        RefreshConfigCardInheritanceBadges();
         ConfigFooterStatusText.Text = "已套用「3D / RPG 通用」预设，点保存生效。";
     }
 
@@ -1273,7 +1377,7 @@ public sealed partial class MainWindow : Window
 
     private uint GetSplitCharsValue()
     {
-        return GetNumberBoxUint(CfgSplitCharsBox, 28);
+        return GetNumberBoxUint(CfgSplitCharsBox, 0);
     }
 
     private static uint GetNumberBoxUint(NumberBox box, uint fallback)

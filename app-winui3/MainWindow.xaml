@@ -384,7 +384,7 @@
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                                 <TextBlock Text="排版、字体与翻译微调" Style="{ThemeResource BodyStrongTextBlockStyle}" />
                                                 <TextBlock x:Name="AdvancedSummaryText"
-                                                           Text="自动换行 · 28字断行 · 行距 0.85 · 批量加速"
+                                                           Text="自动换行 · 不断行 · 行距 0.85 · 批量加速"
                                                            FontSize="11" Opacity="0.68" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                             <Button Grid.Column="2" VerticalAlignment="Center" Padding="12,6" Click="OpenConfigPage_Click">
@@ -794,13 +794,13 @@
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <TextBlock Text="强制断行字数" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                 <Button Tag="Behaviour|ForceSplitTextAfterCharacters" Click="HelpInfo_Click" Padding="4,2" Background="Transparent" BorderThickness="0"
-                                                        ToolTipService.ToolTip="每行超过指定字数强制换行（0=不强制，老 Unity/Galgame 推荐 26～30）">
+                                                        ToolTipService.ToolTip="每行超过指定字数强制换行（0=不强制，交给自动换行自适应；仅老游戏单行溢出时填 26～30）">
                                                     <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
                                                 </Button>
                                             </StackPanel>
-                                            <TextBlock Text="每行超过该字数时自动换行（0 = 不强制，老游戏 / Galgame 推荐 26～30）" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="0 = 不强制断行，交给上方自动换行自适应（推荐）；老游戏溢出时可填 26～30" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <NumberBox x:Name="CfgSplitCharsBox" Grid.Column="2" Width="140" Value="28" Minimum="0" Maximum="120" SmallChange="2" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" ValueChanged="CfgSplitCharsBox_ValueChanged" />
+                                        <NumberBox x:Name="CfgSplitCharsBox" Grid.Column="2" Width="140" Value="0" Minimum="0" Maximum="120" SmallChange="2" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" ValueChanged="CfgSplitCharsBox_ValueChanged" />
                                     </Grid>
                                 </Border>
 
@@ -826,7 +826,7 @@
                                             </StackPanel>
                                             <TextBlock Text="检测到 TextMeshPro 时自动按 Unity 版本匹配并部署中文回退字体包" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="CfgAutoTmpFontToggle" Grid.Column="2" IsOn="True" OnContent="开启" OffContent="关闭" MinWidth="0" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="CfgAutoTmpFontToggle" Grid.Column="2" IsOn="True" OnContent="开启" OffContent="关闭" MinWidth="0" VerticalAlignment="Center" Toggled="CfgVisualControl_Changed" />
                                     </Grid>
                                 </Border>
                             </StackPanel>
@@ -881,7 +881,7 @@
                                             </StackPanel>
                                             <TextBlock Text="超出此长度的超长段落将被跳过（Galgame / 剧情向推荐 400～500）" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <NumberBox x:Name="CfgMaxCharsBox" Grid.Column="2" Width="140" Value="400" Minimum="50" Maximum="2500" SmallChange="50" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" />
+                                        <NumberBox x:Name="CfgMaxCharsBox" Grid.Column="2" Width="140" Value="400" Minimum="50" Maximum="2500" SmallChange="50" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" ValueChanged="CfgSplitCharsBox_ValueChanged" />
                                     </Grid>
                                 </Border>
 
@@ -907,7 +907,7 @@
                                             </StackPanel>
                                             <TextBlock Text="区分短 UI 按钮与剧情长对话段落的字数阈值（默认 20）" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <NumberBox x:Name="CfgMinDialogueBox" Grid.Column="2" Width="140" Value="20" Minimum="0" Maximum="200" SmallChange="5" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" />
+                                        <NumberBox x:Name="CfgMinDialogueBox" Grid.Column="2" Width="140" Value="20" Minimum="0" Maximum="200" SmallChange="5" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" ValueChanged="CfgSplitCharsBox_ValueChanged" />
                                     </Grid>
                                 </Border>
 
@@ -933,7 +933,7 @@
                                             </StackPanel>
                                             <TextBlock Text="手动润色译文文本并保存后，游戏内自动刷新无需重启" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="CfgReloadOnChangeToggle" Grid.Column="2" IsOn="True" OnContent="开启" OffContent="关闭" MinWidth="0" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="CfgReloadOnChangeToggle" Grid.Column="2" IsOn="True" OnContent="开启" OffContent="关闭" MinWidth="0" VerticalAlignment="Center" Toggled="CfgVisualControl_Changed" />
                                     </Grid>
                                 </Border>
 
@@ -959,7 +959,7 @@
                                             </StackPanel>
                                             <TextBlock Text="Unity 5+ 出现缺字时可填 Microsoft YaHei；Unity 4.x 老游戏请留空" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <TextBox x:Name="CfgOverrideFontBox" Grid.Column="2" Width="210" PlaceholderText="Unity 5+ 可填 Microsoft YaHei" VerticalAlignment="Center" />
+                                        <TextBox x:Name="CfgOverrideFontBox" Grid.Column="2" Width="210" PlaceholderText="Unity 5+ 可填 Microsoft YaHei" VerticalAlignment="Center" TextChanged="CfgLineSpacingBox_TextChanged" />
                                     </Grid>
                                 </Border>
 
@@ -985,7 +985,7 @@
                                             </StackPanel>
                                             <TextBlock Text="留空将自动匹配官方中文回退包；仅使用第三方 TMP 字体时手动填写" FontSize="12" Opacity="0.65" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <TextBox x:Name="CfgTmpFontBox" Grid.Column="2" Width="210" PlaceholderText="留空自动匹配" VerticalAlignment="Center" />
+                                        <TextBox x:Name="CfgTmpFontBox" Grid.Column="2" Width="210" PlaceholderText="留空自动匹配" VerticalAlignment="Center" TextChanged="CfgLineSpacingBox_TextChanged" />
                                     </Grid>
                                 </Border>
                             </StackPanel>
@@ -1039,7 +1039,7 @@
                                                             <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
                                                         </Button>
                                                     </StackPanel>
-                                                    <ToggleSwitch x:Name="CfgUguiToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" />
+                                                    <ToggleSwitch x:Name="CfgUguiToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" Toggled="CfgVisualControl_Changed" />
                                                 </Grid>
                                             </Border>
 
@@ -1052,7 +1052,7 @@
                                                             <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
                                                         </Button>
                                                     </StackPanel>
-                                                    <ToggleSwitch x:Name="CfgTmpToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" />
+                                                    <ToggleSwitch x:Name="CfgTmpToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" Toggled="CfgVisualControl_Changed" />
                                                 </Grid>
                                             </Border>
 
@@ -1065,7 +1065,7 @@
                                                             <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
                                                         </Button>
                                                     </StackPanel>
-                                                    <ToggleSwitch x:Name="CfgImguiToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" />
+                                                    <ToggleSwitch x:Name="CfgImguiToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" Toggled="CfgVisualControl_Changed" />
                                                 </Grid>
                                             </Border>
 
@@ -1078,7 +1078,7 @@
                                                             <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
                                                         </Button>
                                                     </StackPanel>
-                                                    <ToggleSwitch x:Name="CfgNguiToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" />
+                                                    <ToggleSwitch x:Name="CfgNguiToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" Toggled="CfgVisualControl_Changed" />
                                                 </Grid>
                                             </Border>
 
@@ -1091,7 +1091,7 @@
                                                             <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE946;" FontSize="12" Opacity="0.6" />
                                                         </Button>
                                                     </StackPanel>
-                                                    <ToggleSwitch x:Name="CfgTextMeshToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" />
+                                                    <ToggleSwitch x:Name="CfgTextMeshToggle" Grid.Column="1" IsOn="True" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" Toggled="CfgVisualControl_Changed" />
                                                 </Grid>
                                             </Border>
                                         </Grid>

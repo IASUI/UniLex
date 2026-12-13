@@ -14,7 +14,7 @@ internal sealed class UserSettings
     public string FromLang { get; set; } = "ja";
     public string TargetLang { get; set; } = "zh-CN";
     public bool ForceUiResizing { get; set; } = true;
-    public uint ForceSplitChars { get; set; } = 28;
+    public uint ForceSplitChars { get; set; } = 0;
     public string LineSpacingScale { get; set; } = "0.85";
     public bool TextGetterCompat { get; set; } = true;
     public string CustomEndpointUrl { get; set; } = "";
