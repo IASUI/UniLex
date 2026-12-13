@@ -25,7 +25,7 @@ struct GhAsset {
     browser_download_url: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct UpdateInfo {
     pub xunity_version: String,
     pub xunity_mono_url: String,

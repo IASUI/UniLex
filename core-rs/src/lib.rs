@@ -1,3 +1,4 @@
+mod cache;
 mod detector;
 mod github;
 mod installer;
@@ -29,7 +30,6 @@ fn to_c_json<T: Serialize>(res: Result<T, String>) -> *mut c_char {
     };
     let json = serde_json::to_string(&payload)
         .unwrap_or_else(|_| r#"{"ok":false,"data":null,"error":"JSON 序列化失败"}"#.into());
-    // 清理可能存在的内部 NUL 字节，避免 CString::new 发生 panic
     let sanitized = json.replace('\0', "");
     CString::new(sanitized)
         .unwrap_or_else(|_| CString::new(r#"{"ok":false,"error":"CString 构造失败"}"#).unwrap())
@@ -74,7 +74,6 @@ pub extern "C" fn install_and_configure(config_json_ptr: *const c_char) -> *mut 
 pub extern "C" fn uninstall_l10n(config_json_ptr: *const c_char) -> *mut c_char {
     ffi_guard(|| {
         let raw = from_c_str(config_json_ptr);
-        // 兼容直接传入目录路径字符串或 JSON 对象
         let cfg = if raw.trim_start().starts_with('{') {
             serde_json::from_str::<installer::UninstallConfig>(&raw)
                 .map_err(|e| format!("卸载参数 JSON 解析失败: {}", e))?
@@ -86,6 +85,16 @@ pub extern "C" fn uninstall_l10n(config_json_ptr: *const c_char) -> *mut c_char 
         };
         installer::uninstall_l10n(cfg)
     })
+}
+
+#[no_mangle]
+pub extern "C" fn get_cache_info(cache_dir_ptr: *const c_char) -> *mut c_char {
+    ffi_guard(|| cache::get_cache_info(&from_c_str(cache_dir_ptr)))
+}
+
+#[no_mangle]
+pub extern "C" fn clear_cache(cache_dir_ptr: *const c_char) -> *mut c_char {
+    ffi_guard(|| cache::clear_cache(&from_c_str(cache_dir_ptr)))
 }
 
 #[no_mangle]

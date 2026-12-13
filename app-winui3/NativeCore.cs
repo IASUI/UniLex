@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -13,7 +14,8 @@ public sealed record InstallRequest(
     [property: JsonPropertyName("target_lang")] string TargetLang,
     [property: JsonPropertyName("mirror_prefix")] string MirrorPrefix,
     [property: JsonPropertyName("fallback_tmp_font")] string FallbackTmpFont,
-    [property: JsonPropertyName("force_reinstall_bepinex")] bool ForceReinstallBepInEx
+    [property: JsonPropertyName("force_reinstall_bepinex")] bool ForceReinstallBepInEx,
+    [property: JsonPropertyName("cache_dir")] string CacheDir
 );
 
 public sealed record UninstallRequest(
@@ -49,6 +51,18 @@ public sealed record PluginUpdateDto(
     [property: JsonPropertyName("bepinex6_il2cpp_version")] string BepInEx6Il2CppVersion,
     [property: JsonPropertyName("bepinex6_il2cpp_x64_url")] string BepInEx6Il2CppX64Url,
     [property: JsonPropertyName("bepinex6_il2cpp_x86_url")] string BepInEx6Il2CppX86Url
+);
+
+public sealed record CacheFileEntryDto(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("size_bytes")] ulong SizeBytes
+);
+
+public sealed record CacheInfoDto(
+    [property: JsonPropertyName("cache_dir")] string CacheDir,
+    [property: JsonPropertyName("file_count")] int FileCount,
+    [property: JsonPropertyName("total_bytes")] ulong TotalBytes,
+    [property: JsonPropertyName("files")] List<CacheFileEntryDto> Files
 );
 
 public sealed record AppUpdateDto(
@@ -107,6 +121,12 @@ public static partial class NativeCore
     private static partial IntPtr uninstall_l10n(string configJson);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr get_cache_info(string cacheDir);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr clear_cache(string cacheDir);
+
+    [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr check_app_update(string owner, string repo, string currentVersion);
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
@@ -145,6 +165,12 @@ public static partial class NativeCore
 
     public static ApiEnvelope<string> Uninstall(UninstallRequest config) =>
         Parse<string>(ConsumeRustString(uninstall_l10n(JsonSerializer.Serialize(config))));
+
+    public static ApiEnvelope<CacheInfoDto> GetCacheInfo(string cacheDir) =>
+        Parse<CacheInfoDto>(ConsumeRustString(get_cache_info(cacheDir)));
+
+    public static ApiEnvelope<string> ClearCache(string cacheDir) =>
+        Parse<string>(ConsumeRustString(clear_cache(cacheDir)));
 
     public static ApiEnvelope<AppUpdateDto> CheckAppUpdate(string owner, string repo, string currentVersion) =>
         Parse<AppUpdateDto>(ConsumeRustString(check_app_update(owner, repo, currentVersion)));

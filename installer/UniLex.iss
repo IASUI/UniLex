@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.1"
+  #define AppVersion "1.1.0"
 #endif
 
 [Setup]
@@ -19,6 +19,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=UniLex-Setup-win-x64
+SetupIconFile=..\app-winui3\Assets\UniLex.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -34,8 +35,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\dist\UniLex\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\UniLex"; Filename: "{app}\UniLex.exe"
-Name: "{autodesktop}\UniLex"; Filename: "{app}\UniLex.exe"; Tasks: desktopicon
+Name: "{autoprograms}\UniLex"; Filename: "{app}\UniLex.exe"; IconFilename: "{app}\UniLex.exe"
+Name: "{autodesktop}\UniLex"; Filename: "{app}\UniLex.exe"; IconFilename: "{app}\UniLex.exe"; Tasks: desktopicon
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\cache"
+Type: filesandordirs; Name: "{app}\data"
 
 [Run]
 Filename: "{app}\UniLex.exe"; Description: "{cm:LaunchProgram,UniLex}"; Flags: nowait postinstall skipifsilent

@@ -1,3 +1,6 @@
+use crate::cache::{
+    get_or_download_zip, load_releases_metadata, save_releases_metadata,
+};
 use crate::detector::detect_unity_game;
 use crate::github::{apply_mirror, build_download_client, check_github_updates};
 use serde::Deserialize;
@@ -19,6 +22,8 @@ pub struct InstallConfig {
     pub fallback_tmp_font: String,
     #[serde(default)]
     pub force_reinstall_bepinex: bool,
+    #[serde(default)]
+    pub cache_dir: String,     // 程序目录下的本地缓存池路径（例如 <UniLexRoot>\cache）
 }
 
 #[derive(Deserialize)]
@@ -38,49 +43,77 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
         return Err("未检测到 Unity 游戏特征文件（缺少 GameAssembly.dll 或 *_Data/Managed 目录）".into());
     }
 
-    let updates = check_github_updates()?;
+    let cache_root_opt = if cfg.cache_dir.trim().is_empty() {
+        None
+    } else {
+        Some(Path::new(cfg.cache_dir.trim()))
+    };
+
+    // 获取最新 Release 信息；若成功则写入本地缓存，若断网/限流则尝试回退到本地离线元数据
+    let mut offline_fallback_used = false;
+    let updates = match check_github_updates() {
+        Ok(u) => {
+            if let Some(cache_root) = cache_root_opt {
+                save_releases_metadata(cache_root, &u);
+            }
+            u
+        }
+        Err(net_err) => {
+            if let Some(cached) = cache_root_opt.and_then(load_releases_metadata) {
+                offline_fallback_used = true;
+                cached
+            } else {
+                return Err(net_err);
+            }
+        }
+    };
+
     let client = build_download_client()?;
     let game_root = Path::new(&cfg.game_dir);
 
-    let mut installed_bepinex_note = String::new();
+    let mut steps_summary: Vec<String> = Vec::new();
 
-    // 1. 下载并解压 BepInEx（已安装且未勾选强制重装时直接保留现有框架）
+    // 1. 部署 BepInEx（优先命中本地缓存）
     if !info.has_bepinex || cfg.force_reinstall_bepinex {
-        if info.backend == "Mono" {
-            let bep_url = if info.arch == "x86" {
+        let (bep_label, bep_url) = if info.backend == "Mono" {
+            let url = if info.arch == "x86" {
                 &updates.bepinex5_x86_url
             } else {
                 &updates.bepinex5_x64_url
             };
-            if bep_url.is_empty() {
+            if url.is_empty() {
                 return Err("未在 GitHub Releases 中匹配到对应架构的 BepInEx 5 压缩包".into());
             }
-            download_and_extract(&client, &apply_mirror(bep_url, &cfg.mirror_prefix), game_root)?;
-            installed_bepinex_note = format!("BepInEx {} + ", updates.bepinex5_version);
+            (format!("BepInEx {}", updates.bepinex5_version), url.as_str())
         } else {
-            // IL2CPP: 尝试自动拉取 BepInEx 6 IL2CPP 预发布包
-            let bep6_url = if info.arch == "x86" {
+            let url = if info.arch == "x86" {
                 &updates.bepinex6_il2cpp_x86_url
             } else {
                 &updates.bepinex6_il2cpp_x64_url
             };
-            if bep6_url.is_empty() {
+            if url.is_empty() {
                 return Err(
                     "检测到 IL2CPP 游戏且未能自动匹配 BepInEx 6 压缩包：请先从 builds.bepinex.dev 下载 BepInEx 6 IL2CPP 解压至游戏目录，再重新点击部署。"
                         .into(),
                 );
             }
-            download_and_extract(&client, &apply_mirror(bep6_url, &cfg.mirror_prefix), game_root)?;
-            installed_bepinex_note = format!(
-                "BepInEx {} (IL2CPP) + ",
-                updates.bepinex6_il2cpp_version
-            );
-        }
+            (
+                format!("BepInEx {} (IL2CPP)", updates.bepinex6_il2cpp_version),
+                url.as_str(),
+            )
+        };
+
+        let hit = install_package(&client, bep_url, &cfg.mirror_prefix, cache_root_opt, game_root)?;
+        steps_summary.push(format!(
+            "{} ({})",
+            bep_label,
+            if hit { "本地缓存秒装" } else { "新下载并已缓存" }
+        ));
     } else {
-        installed_bepinex_note = "保留现有 BepInEx + ".into();
+        steps_summary.push("保留现有 BepInEx".into());
     }
 
-    // 2. 下载并解压 XUnity.AutoTranslator
+    // 2. 部署 XUnity.AutoTranslator（优先命中本地缓存）
     let xunity_url = if info.backend == "IL2CPP" {
         &updates.xunity_il2cpp_url
     } else {
@@ -89,9 +122,24 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
     if xunity_url.is_empty() {
         return Err("未在 GitHub Releases 中匹配到对应版本的 XUnity.AutoTranslator".into());
     }
-    download_and_extract(&client, &apply_mirror(xunity_url, &cfg.mirror_prefix), game_root)?;
+    let xunity_hit = install_package(
+        &client,
+        xunity_url,
+        &cfg.mirror_prefix,
+        cache_root_opt,
+        game_root,
+    )?;
+    steps_summary.push(format!(
+        "XUnity.AutoTranslator {} ({})",
+        updates.xunity_version,
+        if xunity_hit {
+            "本地缓存秒装"
+        } else {
+            "新下载并已缓存"
+        }
+    ));
 
-    // 3. 写入或合并 AutoTranslatorConfig.ini（保留用户其他已有配置项）
+    // 3. 写入或无损合并 AutoTranslatorConfig.ini
     let config_dir = game_root.join("BepInEx").join("config");
     fs::create_dir_all(&config_dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
     let ini_path = config_dir.join("AutoTranslatorConfig.ini");
@@ -114,21 +162,46 @@ pub fn install_and_configure(cfg: InstallConfig) -> Result<String, String> {
     let merged = merge_ini_content(&existing, &updates_map);
     fs::write(&ini_path, merged).map_err(|e| format!("写入配置文件失败: {}", e))?;
 
-    let il2cpp_tip = if info.backend == "IL2CPP" {
-        "\n提示：IL2CPP 游戏首次启动需要生成程序集缓存，可能会等待 1~2 分钟；若极新版本 Unity 6 闪退，可前往 builds.bepinex.dev 替换为最新 Bleeding Edge 版 BepInEx 6。"
+    let mut notes = Vec::new();
+    if offline_fallback_used {
+        notes.push("注：当前无法连接 GitHub API，已自动使用本地缓存元数据完成离线部署。");
+    }
+    if info.backend == "IL2CPP" {
+        notes.push("提示：IL2CPP 游戏首次启动需要生成程序集缓存，请耐心等待 1~2 分钟；极新 Unity 6 若闪退可前往 builds.bepinex.dev 替换为 Bleeding Edge 版。");
+    }
+
+    let extra = if notes.is_empty() {
+        String::new()
     } else {
-        ""
+        format!("\n{}", notes.join("\n"))
     };
 
     Ok(format!(
-        "部署完成！{}XUnity.AutoTranslator {} ({}/{})\n配置文件已写入: {}{}",
-        installed_bepinex_note,
-        updates.xunity_version,
+        "部署完成 ({}/{})：{}\n配置文件: {}{}",
         info.backend,
         info.arch,
+        steps_summary.join(" + "),
         ini_path.display(),
-        il2cpp_tip
+        extra
     ))
+}
+
+fn install_package(
+    client: &reqwest::blocking::Client,
+    original_url: &str,
+    mirror_prefix: &str,
+    cache_root: Option<&Path>,
+    dest: &Path,
+) -> Result<bool, String> {
+    if let Some(cache_dir) = cache_root {
+        let (zip_path, from_cache) =
+            get_or_download_zip(client, original_url, mirror_prefix, cache_dir)?;
+        extract_zip_file(&zip_path, dest)?;
+        Ok(from_cache)
+    } else {
+        download_and_extract_memory(client, &apply_mirror(original_url, mirror_prefix), dest)?;
+        Ok(false)
+    }
 }
 
 pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
@@ -141,7 +214,6 @@ pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
         return Err("指定的路径不是有效文件夹".into());
     }
 
-    // 可选备份已翻译文本，防止误删人工润色/缓存译文
     let mut backup_note = String::new();
     let trans_dir = root.join("BepInEx").join("Translation");
     if cfg.backup_translations && trans_dir.is_dir() {
@@ -181,7 +253,14 @@ pub fn uninstall_l10n(cfg: UninstallConfig) -> Result<String, String> {
     }
 }
 
-fn download_and_extract(
+fn extract_zip_file(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(zip_path).map_err(|e| format!("打开缓存 ZIP 失败: {}", e))?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|e| format!("无效的 ZIP 压缩包: {}", e))?;
+    extract_archive(&mut archive, dest)
+}
+
+fn download_and_extract_memory(
     client: &reqwest::blocking::Client,
     url: &str,
     dest: &Path,
@@ -205,10 +284,15 @@ fn download_and_extract(
 
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("无效的 ZIP 压缩包: {}", e))?;
+    extract_archive(&mut archive, dest)
+}
 
+fn extract_archive<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    dest: &Path,
+) -> Result<(), String> {
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-        // enclosed_name() 自动防御 Zip Slip 路径穿越
         let outpath = match file.enclosed_name() {
             Some(path) => dest.join(path),
             None => continue,
@@ -269,7 +353,6 @@ fn merge_ini_content(existing: &str, entries: &[(&str, &str, String)]) -> String
     for raw_line in existing.lines() {
         let trimmed = raw_line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            // 切换节之前，将上一个节中尚未写入的缺失键补齐
             flush_missing_keys_for_section(&current_section, entries, &mut pending, &mut lines);
             current_section = trimmed[1..trimmed.len() - 1].trim().to_string();
             seen_sections.push(current_section.to_lowercase());
@@ -290,16 +373,15 @@ fn merge_ini_content(existing: &str, entries: &[(&str, &str, String)]) -> String
         lines.push(raw_line.to_string());
     }
 
-    // 补齐最后一个节的缺失键
     flush_missing_keys_for_section(&current_section, entries, &mut pending, &mut lines);
 
-    // 补齐完全不存在的新节
     for sec in section_order {
         if !seen_sections.iter().any(|s| s.eq_ignore_ascii_case(&sec)) {
             let mut sec_lines = Vec::new();
             for (e_sec, e_key, _) in entries {
                 if e_sec.eq_ignore_ascii_case(&sec) {
-                    if let Some(val) = pending.remove(&(e_sec.to_lowercase(), e_key.to_lowercase())) {
+                    if let Some(val) = pending.remove(&(e_sec.to_lowercase(), e_key.to_lowercase()))
+                    {
                         sec_lines.push(format!("{}={}", e_key, val));
                     }
                 }

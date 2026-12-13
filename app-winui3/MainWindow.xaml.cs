@@ -1,17 +1,47 @@
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace UniLex;
+
+internal sealed class UserSettings
+{
+    public string Theme { get; set; } = "System"; // "System" | "Light" | "Dark"
+    public string MirrorPrefix { get; set; } = "";
+    public string Endpoint { get; set; } = "GoogleTranslateV2";
+    public string FromLang { get; set; } = "en";
+    public string TargetLang { get; set; } = "zh-CN";
+}
+
+internal sealed class ManagedGameRecord
+{
+    public string GameDir { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string ExeName { get; set; } = "";
+    public string Backend { get; set; } = "";
+    public string Arch { get; set; } = "";
+    public bool HasXUnity { get; set; }
+    public string LastUpdated { get; set; } = "";
+}
 
 public sealed partial class MainWindow : Window
 {
@@ -23,24 +53,212 @@ public sealed partial class MainWindow : Window
         get
         {
             var v = typeof(MainWindow).Assembly.GetName().Version;
-            return v is null ? "1.0.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+            return v is null ? "1.1.0" : $"{v.Major}.{v.Minor}.{v.Build}";
         }
     }
 
+    private readonly string _installRoot;
+    private readonly string _cacheDir;
+    private readonly string _dataDir;
+    private readonly string _settingsPath;
+    private readonly string _gamesPath;
+
+    private UserSettings _settings = new();
+    private List<ManagedGameRecord> _gamesHistory = [];
     private GameInfoDto? _lastGameInfo;
     private AppUpdateDto? _pendingAppUpdate;
     private bool _isBusy;
+    private bool _isInitializing = true;
 
     public MainWindow()
     {
         this.InitializeComponent();
+
+        // 定位 UniLex 程序根目录（所有 cache 和 data 均保存在程序目录内，绝不写入 C 盘 AppData）
+        _installRoot = ResolveInstallRoot();
+        _cacheDir = Path.Combine(_installRoot, "cache");
+        _dataDir = Path.Combine(_installRoot, "data");
+        _settingsPath = Path.Combine(_dataDir, "settings.json");
+        _gamesPath = Path.Combine(_dataDir, "games.json");
+
         VersionBadge.Text = $"v{CurrentVersion}";
+        AboutTitleText.Text = $"UniLex · 译典 v{CurrentVersion}";
 
-        // 设置合适的初始窗口尺寸
-        this.AppWindow.Resize(new SizeInt32(860, 780));
+        // 官方自定义标题栏 + Mica 贯通 + 窗口与任务栏图标
+        ConfigureWindowChrome();
 
-        // 启动后静默检查 UniLex 新版本
+        // 加载本地设置与游戏记录
+        LoadLocalState();
+        ApplyThemeFromSettings();
+        _isInitializing = false;
+
+        // 监听系统浅色/深色主题变化，自动同步标题栏按钮颜色
+        RootGrid.ActualThemeChanged += (_, _) => SyncTitleBarColors();
+        SyncTitleBarColors();
+
+        // 初始刷新缓存状态与游戏历史，并静默检查软件更新
+        _ = RefreshCacheInfoAsync();
+        RenderGamesHistory();
         _ = CheckAppUpdateAsync(silentIfLatest: true);
+    }
+
+    private static string ResolveInstallRoot()
+    {
+        var baseDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+        var parent = Directory.GetParent(baseDir)?.FullName;
+        if (parent is not null &&
+            (File.Exists(Path.Combine(parent, "UniLex.exe")) ||
+             Directory.Exists(Path.Combine(parent, "native"))))
+        {
+            return parent;
+        }
+        return baseDir;
+    }
+
+    private void ConfigureWindowChrome()
+    {
+        this.ExtendsContentIntoTitleBar = true;
+        this.SetTitleBar(AppTitleBar);
+
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var tb = this.AppWindow.TitleBar;
+            tb.ExtendsContentIntoTitleBar = true;
+            tb.PreferredHeightOption = TitleBarHeightOption.Standard;
+            tb.ButtonBackgroundColor = Colors.Transparent;
+            tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+        }
+
+        // 设置合适的初始窗口大小
+        this.AppWindow.Resize(new SizeInt32(1040, 740));
+
+        // 绑定应用图标（窗口 + 任务栏 + 标题栏）
+        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "UniLex.ico");
+        if (File.Exists(icoPath))
+        {
+            this.AppWindow.SetIcon(icoPath);
+        }
+
+        var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "UniLex.png");
+        if (File.Exists(pngPath))
+        {
+            var bmp = new BitmapImage(new Uri(pngPath));
+            TitleBarIcon.Source = bmp;
+            AboutIcon.Source = bmp;
+        }
+    }
+
+    private void SyncTitleBarColors()
+    {
+        if (!AppWindowTitleBar.IsCustomizationSupported()) return;
+
+        var tb = this.AppWindow.TitleBar;
+        bool isDark = RootGrid.ActualTheme == ElementTheme.Dark;
+
+        tb.ButtonBackgroundColor = Colors.Transparent;
+        tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+
+        if (isDark)
+        {
+            tb.ButtonForegroundColor = Colors.White;
+            tb.ButtonHoverForegroundColor = Colors.White;
+            tb.ButtonPressedForegroundColor = Colors.White;
+            tb.ButtonHoverBackgroundColor = Color.FromArgb(24, 255, 255, 255);
+            tb.ButtonPressedBackgroundColor = Color.FromArgb(42, 255, 255, 255);
+            tb.ButtonInactiveForegroundColor = Color.FromArgb(140, 255, 255, 255);
+        }
+        else
+        {
+            var darkText = Color.FromArgb(255, 26, 26, 26);
+            tb.ButtonForegroundColor = darkText;
+            tb.ButtonHoverForegroundColor = darkText;
+            tb.ButtonPressedForegroundColor = darkText;
+            tb.ButtonHoverBackgroundColor = Color.FromArgb(16, 0, 0, 0);
+            tb.ButtonPressedBackgroundColor = Color.FromArgb(32, 0, 0, 0);
+            tb.ButtonInactiveForegroundColor = Color.FromArgb(140, 26, 26, 26);
+        }
+    }
+
+    // 响应式布局：根据窗口宽度自动在双栏与单栏之间切换
+    private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (LeftColDef is null || RightColDef is null || DeployRightColumn is null || DeployLayoutGrid is null) return;
+
+        bool wide = e.NewSize.Width >= 860;
+        if (wide)
+        {
+            DeployLayoutGrid.ColumnSpacing = 16;
+            LeftColDef.Width = new GridLength(1.25, GridUnitType.Star);
+            RightColDef.Width = new GridLength(1.0, GridUnitType.Star);
+            Grid.SetColumn(DeployRightColumn, 1);
+            Grid.SetRow(DeployRightColumn, 0);
+        }
+        else
+        {
+            DeployLayoutGrid.ColumnSpacing = 0;
+            LeftColDef.Width = new GridLength(1.0, GridUnitType.Star);
+            RightColDef.Width = new GridLength(0);
+            Grid.SetColumn(DeployRightColumn, 0);
+            Grid.SetRow(DeployRightColumn, 1);
+        }
+    }
+
+    private void MainNav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (DeployPage is null || CachePage is null || SettingsPage is null) return;
+        if (args.SelectedItemContainer?.Tag is not string tag) return;
+
+        DeployPage.Visibility = tag == "deploy" ? Visibility.Visible : Visibility.Collapsed;
+        CachePage.Visibility = tag == "cache" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (tag == "cache")
+        {
+            _ = RefreshCacheInfoAsync();
+            RenderGamesHistory();
+        }
+    }
+
+    // 支持直接拖入游戏文件夹或 .exe 文件
+    private void RootGrid_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "释放以自动识别 Unity 游戏目录";
+            e.DragUIOverride.IsCaptionVisible = true;
+            e.DragUIOverride.IsGlyphVisible = true;
+        }
+    }
+
+    private async void RootGrid_Drop(object sender, DragEventArgs e)
+    {
+        if (_isBusy || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var first = items.FirstOrDefault();
+            if (first is null) return;
+
+            string? targetDir = first switch
+            {
+                StorageFolder folder => folder.Path,
+                StorageFile file => Path.GetDirectoryName(file.Path),
+                _ => null
+            };
+
+            if (!string.IsNullOrEmpty(targetDir))
+            {
+                MainNav.SelectedItem = NavDeployItem;
+                GameDirBox.Text = targetDir;
+                await RunDetectAsync(targetDir);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"读取拖放路径失败: {ex.Message}");
+        }
     }
 
     private async void PickFolder_Click(object sender, RoutedEventArgs e)
@@ -80,9 +298,11 @@ public sealed partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(dir))
         {
+            ResetStatusTiles();
             DetectBar.IsOpen = true;
             DetectBar.Severity = InfoBarSeverity.Warning;
-            DetectBar.Message = "请先选择或输入 Unity 游戏根目录。";
+            DetectBar.Title = "未选择目录";
+            DetectBar.Message = "请选择或直接拖入 Unity 游戏根目录。";
             UpdateQuickButtons(null);
             return;
         }
@@ -90,30 +310,52 @@ public sealed partial class MainWindow : Window
         try
         {
             var res = await Task.Run(() => NativeCore.DetectGame(dir));
-            DetectBar.IsOpen = true;
 
             if (res.Ok && res.Data is not null)
             {
                 _lastGameInfo = res.Data;
                 var info = res.Data;
-                var exe = info.ExeName ?? "未找到主 exe";
-                var bepStatus = info.HasBepInEx ? "已装 BepInEx" : "未装 BepInEx";
-                var xunityStatus = info.HasXUnity ? "已装 XUnity" : "未装 XUnity";
 
-                DetectBar.Severity = info.Backend == "NotUnity"
-                    ? InfoBarSeverity.Warning
-                    : InfoBarSeverity.Success;
-                DetectBar.Message =
-                    $"主程序: {exe} | 后端: {info.Backend} | 架构: {info.Arch} | {bepStatus} / {xunityStatus}";
+                StatBackendText.Text = info.Backend switch
+                {
+                    "Mono" => "Mono (BepInEx 5)",
+                    "IL2CPP" => "IL2CPP (BepInEx 6)",
+                    _ => "非 Unity 游戏"
+                };
+                StatArchText.Text = string.IsNullOrEmpty(info.ExeName)
+                    ? info.Arch
+                    : $"{info.Arch} · {info.ExeName}";
+                StatBepInExText.Text = info.HasBepInEx ? "已安装" : "未安装";
+                StatXUnityText.Text = info.HasXUnity ? "已安装" : "未安装";
+
+                DetectBar.IsOpen = true;
+                if (info.Backend == "NotUnity")
+                {
+                    DetectBar.Severity = InfoBarSeverity.Warning;
+                    DetectBar.Title = "未检测到 Unity 游戏特征";
+                    DetectBar.Message = "请确认选择的是包含游戏主 .exe 与 *_Data 文件夹的根目录。";
+                }
+                else
+                {
+                    DetectBar.Severity = InfoBarSeverity.Success;
+                    DetectBar.Title = "识别成功";
+                    DetectBar.Message = info.HasXUnity
+                        ? "已安装汉化插件，可直接启动游戏或更新配置。"
+                        : "已就绪，点击右侧“一键部署 / 更新汉化”即可自动配置。";
+                    UpsertGameHistory(info);
+                }
 
                 UpdateQuickButtons(info);
-                AppendLog($"识别目录: {info.GameDir} -> {info.Backend} ({info.Arch}), {bepStatus}, {xunityStatus}");
+                AppendLog($"识别目录: {info.GameDir} -> {info.Backend} ({info.Arch}), BepInEx={(info.HasBepInEx ? "是" : "否")}, XUnity={(info.HasXUnity ? "是" : "否")}");
             }
             else
             {
                 _lastGameInfo = null;
+                ResetStatusTiles();
+                DetectBar.IsOpen = true;
                 DetectBar.Severity = InfoBarSeverity.Error;
-                DetectBar.Message = res.Error ?? "识别失败";
+                DetectBar.Title = "识别失败";
+                DetectBar.Message = res.Error ?? "未知错误";
                 UpdateQuickButtons(null);
                 AppendLog($"识别失败: {res.Error}");
             }
@@ -121,24 +363,37 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             _lastGameInfo = null;
+            ResetStatusTiles();
             DetectBar.IsOpen = true;
             DetectBar.Severity = InfoBarSeverity.Error;
-            DetectBar.Message = $"调用 Rust 内核失败: {ex.Message}";
+            DetectBar.Title = "内核调用异常";
+            DetectBar.Message = ex.Message;
             UpdateQuickButtons(null);
             AppendLog($"调用内核异常: {ex.Message}");
         }
     }
 
+    private void ResetStatusTiles()
+    {
+        StatBackendText.Text = "待检测";
+        StatArchText.Text = "待检测";
+        StatBepInExText.Text = "待检测";
+        StatXUnityText.Text = "待检测";
+    }
+
     private void UpdateQuickButtons(GameInfoDto? info)
     {
-        OpenGameDirBtn.IsEnabled = info is not null && Directory.Exists(info.GameDir);
+        bool dirOk = info is not null && Directory.Exists(info.GameDir);
+        OpenGameDirBtn.IsEnabled = dirOk;
+        LaunchGameBtn.IsEnabled = dirOk && !string.IsNullOrEmpty(info!.ExeName)
+                                        && File.Exists(Path.Combine(info.GameDir, info.ExeName));
         OpenConfigBtn.IsEnabled = info is not null && info.HasConfig;
         OpenTransDirBtn.IsEnabled = info is not null && !string.IsNullOrEmpty(info.TranslationDir);
     }
 
     private async void CheckPluginUpdate_Click(object sender, RoutedEventArgs e)
     {
-        SetBusy(true, "正在查询 GitHub Releases (BepInEx & XUnity.AutoTranslator)...");
+        SetBusy(true, "正在查询 GitHub Releases 最新版本...");
         try
         {
             var res = await Task.Run(NativeCore.CheckPluginUpdates);
@@ -146,7 +401,7 @@ public sealed partial class MainWindow : Window
             {
                 var d = res.Data;
                 var il2cppInfo = string.IsNullOrEmpty(d.BepInEx6Il2CppVersion)
-                    ? "未检测到预发布包（将提示手动下载 BE）"
+                    ? "未匹配到预发布包"
                     : d.BepInEx6Il2CppVersion;
                 AppendLog(
                     $"插件最新版本查询成功:\n" +
@@ -174,9 +429,11 @@ public sealed partial class MainWindow : Window
         var dir = GameDirBox.Text.Trim();
         if (string.IsNullOrEmpty(dir))
         {
-            AppendLog("请先选择 Unity 游戏根目录。");
+            AppendLog("请先选择或拖入 Unity 游戏根目录。");
             return;
         }
+
+        SaveCurrentPreferences();
 
         var req = new InstallRequest(
             GameDir: dir,
@@ -185,10 +442,11 @@ public sealed partial class MainWindow : Window
             TargetLang: TargetLangBox.SelectedItem?.ToString() ?? "zh-CN",
             MirrorPrefix: MirrorBox.Text?.Trim() ?? string.Empty,
             FallbackTmpFont: FontBox.Text?.Trim() ?? string.Empty,
-            ForceReinstallBepInEx: ForceReinstallCheck.IsChecked == true
+            ForceReinstallBepInEx: ForceReinstallCheck.IsChecked == true,
+            CacheDir: _cacheDir
         );
 
-        SetBusy(true, "正在下载并部署 BepInEx + XUnity.AutoTranslator，请稍候...");
+        SetBusy(true, "正在检查本地缓存并部署 BepInEx + XUnity.AutoTranslator...");
         try
         {
             var res = await Task.Run(() => NativeCore.InstallAndConfigure(req));
@@ -209,6 +467,7 @@ public sealed partial class MainWindow : Window
         {
             SetBusy(false);
             await RunDetectAsync(dir);
+            await RefreshCacheInfoAsync();
         }
     }
 
@@ -223,7 +482,7 @@ public sealed partial class MainWindow : Window
 
         var backupCheck = new CheckBox
         {
-            Content = "清理前自动将 BepInEx\\Translation 备份到 UniLex_Translation_Backup",
+            Content = "清理前自动备份 BepInEx\\Translation 到 UniLex_Translation_Backup",
             IsChecked = true
         };
 
@@ -249,22 +508,14 @@ public sealed partial class MainWindow : Window
             XamlRoot = this.Content.XamlRoot
         };
 
-        var choice = await dialog.ShowAsync();
-        if (choice != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
         var req = new UninstallRequest(dir, backupCheck.IsChecked == true);
         SetBusy(true, "正在清理汉化文件...");
         try
         {
             var res = await Task.Run(() => NativeCore.Uninstall(req));
-            if (res.Ok)
-            {
-                AppendLog(res.Data ?? "卸载完成。");
-            }
-            else
-            {
-                AppendLog($"卸载失败: {res.Error}");
-            }
+            AppendLog(res.Ok ? (res.Data ?? "卸载完成。") : $"卸载失败: {res.Error}");
         }
         catch (Exception ex)
         {
@@ -277,6 +528,340 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // ==================== 本地缓存管理 ====================
+    private async Task RefreshCacheInfoAsync()
+    {
+        CachePathText.Text = $"缓存目录: {Path.Combine(_cacheDir, "packages")}";
+        try
+        {
+            var res = await Task.Run(() => NativeCore.GetCacheInfo(_cacheDir));
+            if (res.Ok && res.Data is not null)
+            {
+                var info = res.Data;
+                var sizeText = FormatBytes(info.TotalBytes);
+
+                DeployCacheSummaryText.Text = info.FileCount == 0
+                    ? @"本地缓存池 (.\cache): 暂无缓存（首次部署将自动缓存）"
+                    : $@"本地缓存池 (.\cache): 已缓存 {info.FileCount} 个包 · {sizeText}";
+
+                CacheStatsText.Text = info.FileCount == 0
+                    ? "当前暂无已缓存的安装包"
+                    : $"共 {info.FileCount} 个缓存包，总占用 {sizeText}";
+
+                CacheFilesList.Children.Clear();
+                if (info.Files.Count == 0)
+                {
+                    CacheFilesList.Children.Add(new TextBlock
+                    {
+                        Text = "完成任意一次汉化部署后，BepInEx 与 XUnity 压缩包会自动保存在此处，后续部署其他游戏直接秒装。",
+                        Opacity = 0.65,
+                        FontSize = 12,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
+                else
+                {
+                    foreach (var file in info.Files)
+                    {
+                        var row = new Border
+                        {
+                            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+                            CornerRadius = new CornerRadius(6),
+                            Padding = new Thickness(12, 8, 12, 8)
+                        };
+                        var grid = new Grid();
+                        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                        var nameText = new TextBlock
+                        {
+                            Text = file.Name,
+                            FontSize = 13,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        };
+                        var sizeBadge = new TextBlock
+                        {
+                            Text = FormatBytes(file.SizeBytes),
+                            FontSize = 12,
+                            Opacity = 0.7,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        Grid.SetColumn(sizeBadge, 1);
+                        grid.Children.Add(nameText);
+                        grid.Children.Add(sizeBadge);
+                        row.Child = grid;
+                        CacheFilesList.Children.Add(row);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            DeployCacheSummaryText.Text = $"读取缓存状态失败: {ex.Message}";
+        }
+    }
+
+    private async void RefreshCache_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshCacheInfoAsync();
+    }
+
+    private void OpenCacheDir_Click(object sender, RoutedEventArgs e)
+    {
+        var pkgDir = Path.Combine(_cacheDir, "packages");
+        try { Directory.CreateDirectory(pkgDir); } catch { }
+        OpenInExplorer(pkgDir);
+    }
+
+    private async void ClearCache_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "确认清空本地缓存池？",
+            Content = "将删除程序目录下 .\\cache 中缓存的 BepInEx / XUnity 压缩包，不会影响已汉化的游戏。",
+            PrimaryButtonText = "确认清空",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = this.Content.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        SetBusy(true, "正在清理本地缓存...");
+        try
+        {
+            var res = await Task.Run(() => NativeCore.ClearCache(_cacheDir));
+            AppendLog(res.Ok ? (res.Data ?? "缓存已清理。") : $"清理缓存失败: {res.Error}");
+        }
+        finally
+        {
+            SetBusy(false);
+            await RefreshCacheInfoAsync();
+        }
+    }
+
+    // ==================== 游戏库历史记录 ====================
+    private void UpsertGameHistory(GameInfoDto info)
+    {
+        var name = Path.GetFileName(info.GameDir.TrimEnd('\\', '/'));
+        if (string.IsNullOrWhiteSpace(name)) name = info.ExeName ?? info.GameDir;
+
+        _gamesHistory.RemoveAll(g => string.Equals(g.GameDir, info.GameDir, StringComparison.OrdinalIgnoreCase));
+        _gamesHistory.Insert(0, new ManagedGameRecord
+        {
+            GameDir = info.GameDir,
+            DisplayName = name,
+            ExeName = info.ExeName ?? "",
+            Backend = info.Backend,
+            Arch = info.Arch,
+            HasXUnity = info.HasXUnity,
+            LastUpdated = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+        });
+
+        if (_gamesHistory.Count > 20)
+        {
+            _gamesHistory = _gamesHistory.Take(20).ToList();
+        }
+
+        SaveGamesHistory();
+        RenderGamesHistory();
+    }
+
+    private void RenderGamesHistory()
+    {
+        GamesHistoryList.Children.Clear();
+        if (_gamesHistory.Count == 0)
+        {
+            GamesHistoryList.Children.Add(new TextBlock
+            {
+                Text = "暂无游戏记录。在“汉化部署”页面识别任意 Unity 游戏后会自动记录在这里。",
+                Opacity = 0.65,
+                FontSize = 12
+            });
+            return;
+        }
+
+        foreach (var item in _gamesHistory.ToList())
+        {
+            var card = new Border
+            {
+                Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(12, 10, 12, 10)
+            };
+
+            var grid = new Grid { ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Spacing = 2 };
+            left.Children.Add(new TextBlock
+            {
+                Text = $"{item.DisplayName}  ({item.Backend} · {item.Arch} · {(item.HasXUnity ? "已汉化" : "未部署")})",
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            });
+            left.Children.Add(new TextBlock
+            {
+                Text = $"{item.GameDir}  ·  {item.LastUpdated}",
+                FontSize = 11,
+                Opacity = 0.68,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var loadBtn = new Button { Content = "载入", Padding = new Thickness(10, 4, 10, 4) };
+            loadBtn.Click += async (_, _) =>
+            {
+                MainNav.SelectedItem = NavDeployItem;
+                GameDirBox.Text = item.GameDir;
+                await RunDetectAsync(item.GameDir);
+            };
+
+            var openBtn = new Button { Content = "目录", Padding = new Thickness(10, 4, 10, 4) };
+            openBtn.Click += (_, _) => OpenInExplorer(item.GameDir);
+
+            var delBtn = new Button { Content = "移除", Padding = new Thickness(10, 4, 10, 4) };
+            delBtn.Click += (_, _) =>
+            {
+                _gamesHistory.RemoveAll(g => string.Equals(g.GameDir, item.GameDir, StringComparison.OrdinalIgnoreCase));
+                SaveGamesHistory();
+                RenderGamesHistory();
+            };
+
+            actions.Children.Add(loadBtn);
+            actions.Children.Add(openBtn);
+            actions.Children.Add(delBtn);
+
+            Grid.SetColumn(actions, 1);
+            grid.Children.Add(left);
+            grid.Children.Add(actions);
+            card.Child = grid;
+            GamesHistoryList.Children.Add(card);
+        }
+    }
+
+    private void ClearGamesHistory_Click(object sender, RoutedEventArgs e)
+    {
+        _gamesHistory.Clear();
+        SaveGamesHistory();
+        RenderGamesHistory();
+    }
+
+    // ==================== 本地设置与主题切换 ====================
+    private void LoadLocalState()
+    {
+        try
+        {
+            if (File.Exists(_settingsPath))
+            {
+                var loaded = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(_settingsPath));
+                if (loaded is not null) _settings = loaded;
+            }
+        }
+        catch { }
+
+        try
+        {
+            if (File.Exists(_gamesPath))
+            {
+                var loaded = JsonSerializer.Deserialize<List<ManagedGameRecord>>(File.ReadAllText(_gamesPath));
+                if (loaded is not null) _gamesHistory = loaded;
+            }
+        }
+        catch { }
+
+        MirrorBox.Text = _settings.MirrorPrefix;
+        SelectComboValue(EndpointBox, _settings.Endpoint);
+        SelectComboValue(FromLangBox, _settings.FromLang);
+        SelectComboValue(TargetLangBox, _settings.TargetLang);
+
+        ThemeBox.SelectedIndex = _settings.Theme switch
+        {
+            "Light" => 1,
+            "Dark" => 2,
+            _ => 0
+        };
+    }
+
+    private static void SelectComboValue(ComboBox box, string value)
+    {
+        for (int i = 0; i < box.Items.Count; i++)
+        {
+            if (string.Equals(box.Items[i]?.ToString(), value, StringComparison.OrdinalIgnoreCase))
+            {
+                box.SelectedIndex = i;
+                return;
+            }
+        }
+    }
+
+    private void SaveCurrentPreferences()
+    {
+        _settings.MirrorPrefix = MirrorBox.Text?.Trim() ?? "";
+        _settings.Endpoint = EndpointBox.SelectedItem?.ToString() ?? "GoogleTranslateV2";
+        _settings.FromLang = FromLangBox.SelectedItem?.ToString() ?? "en";
+        _settings.TargetLang = TargetLangBox.SelectedItem?.ToString() ?? "zh-CN";
+        SaveSettings();
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            Directory.CreateDirectory(_dataDir);
+            File.WriteAllText(_settingsPath, JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+
+    private void SaveGamesHistory()
+    {
+        try
+        {
+            Directory.CreateDirectory(_dataDir);
+            File.WriteAllText(_gamesPath, JsonSerializer.Serialize(_gamesHistory, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+
+    private void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing) return;
+        _settings.Theme = ThemeBox.SelectedIndex switch
+        {
+            1 => "Light",
+            2 => "Dark",
+            _ => "System"
+        };
+        ApplyThemeFromSettings();
+        SaveSettings();
+    }
+
+    private void ApplyThemeFromSettings()
+    {
+        RootGrid.RequestedTheme = _settings.Theme switch
+        {
+            "Light" => ElementTheme.Light,
+            "Dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+        SyncTitleBarColors();
+    }
+
+    // ==================== 镜像快捷预设 ====================
+    private void MirrorPresetDirect_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "";
+    private void MirrorPresetGhfast_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "https://ghfast.top/";
+    private void MirrorPresetGhproxy_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "https://gh-proxy.com/";
+
+    // ==================== 应用自更新 ====================
     private async void CheckAppUpdate_Click(object sender, RoutedEventArgs e)
     {
         await CheckAppUpdateAsync(silentIfLatest: false);
@@ -326,24 +911,19 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            if (!silentIfLatest)
-            {
-                SetBusy(false);
-            }
+            if (!silentIfLatest) SetBusy(false);
         }
     }
 
     private async void ApplyAppUpdate_Click(object sender, RoutedEventArgs e)
     {
-        if (_pendingAppUpdate is null || string.IsNullOrEmpty(_pendingAppUpdate.DownloadUrl))
-        {
-            return;
-        }
+        if (_pendingAppUpdate is null || string.IsNullOrEmpty(_pendingAppUpdate.DownloadUrl)) return;
 
         var updateUrl = _pendingAppUpdate.DownloadUrl;
         var mirror = MirrorBox.Text?.Trim() ?? string.Empty;
-        var tempRoot = Path.Combine(Path.GetTempPath(), "UniLex-Update-" + Guid.NewGuid().ToString("N")[..8]);
-        var zipPath = Path.Combine(tempRoot, "UniLex-update.zip");
+        // 临时更新目录同样放在程序目录 cache\_update 下，升级完成后自动清理，不污染 C 盘
+        var updateTempRoot = Path.Combine(_cacheDir, "_update");
+        var zipPath = Path.Combine(updateTempRoot, "UniLex-update.zip");
 
         SetBusy(true, $"正在下载 UniLex {_pendingAppUpdate.LatestVersion} 更新包...");
         try
@@ -355,8 +935,8 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            AppendLog("更新包下载校验完成，正在准备替换并重启 UniLex...");
-            LaunchSelfUpdateScript(tempRoot, zipPath);
+            AppendLog("更新包下载校验完成，正在覆盖替换并重启 UniLex...");
+            LaunchSelfUpdateScript(updateTempRoot, zipPath);
             Application.Current.Exit();
         }
         catch (Exception ex)
@@ -369,24 +949,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void LaunchSelfUpdateScript(string tempRoot, string zipPath)
+    private void LaunchSelfUpdateScript(string updateTempRoot, string zipPath)
     {
         var baseDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
-        var parentDir = Directory.GetParent(baseDir)?.FullName;
-
-        // 判断当前处于规范目录结构 (UniLex/app/UniLex.App.exe) 还是平铺调试目录
-        bool isStructuredLayout = parentDir is not null &&
-            (File.Exists(Path.Combine(parentDir, "UniLex.exe")) ||
-             Directory.Exists(Path.Combine(parentDir, "native")));
-
-        var installRoot = isStructuredLayout ? parentDir! : baseDir;
-        var exePath = isStructuredLayout && File.Exists(Path.Combine(installRoot, "UniLex.exe"))
-            ? Path.Combine(installRoot, "UniLex.exe")
+        var exePath = File.Exists(Path.Combine(_installRoot, "UniLex.exe"))
+            ? Path.Combine(_installRoot, "UniLex.exe")
             : Process.GetCurrentProcess().MainModule?.FileName
               ?? Path.Combine(baseDir, "UniLex.App.exe");
 
         var currentPid = Environment.ProcessId;
-        var scriptPath = Path.Combine(tempRoot, "apply-update.ps1");
+        var scriptPath = Path.Combine(updateTempRoot, "apply-update.ps1");
 
         static string EscapePsSingleQuote(string s) => s.Replace("'", "''");
 
@@ -394,9 +966,9 @@ public sealed partial class MainWindow : Window
             $ErrorActionPreference = 'Stop'
             $pidToWait = {{currentPid}}
             $zipFile = '{{EscapePsSingleQuote(zipPath)}}'
-            $installRoot = '{{EscapePsSingleQuote(installRoot)}}'
+            $installRoot = '{{EscapePsSingleQuote(_installRoot)}}'
             $exeFile = '{{EscapePsSingleQuote(exePath)}}'
-            $tempRoot = '{{EscapePsSingleQuote(tempRoot)}}'
+            $tempRoot = '{{EscapePsSingleQuote(updateTempRoot)}}'
             $stageDir = Join-Path $tempRoot 'stage'
 
             try {
@@ -404,16 +976,17 @@ public sealed partial class MainWindow : Window
             } catch {}
             Start-Sleep -Milliseconds 600
 
+            if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
             Expand-Archive -Path $zipFile -DestinationPath $stageDir -Force
             $wrapped = Join-Path $stageDir 'UniLex'
             $sourceDir = if (Test-Path (Join-Path $wrapped 'UniLex.exe')) { $wrapped } else { $stageDir }
 
             Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installRoot -Recurse -Force
             Start-Process -FilePath $exeFile -WorkingDirectory $installRoot
+            Start-Sleep -Milliseconds 300
             Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
             """;
 
-        // Windows PowerShell 5.1 需要 UTF-8 BOM 才能正确解析含中文路径的脚本
         File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
         Process.Start(new ProcessStartInfo
@@ -423,6 +996,28 @@ public sealed partial class MainWindow : Window
             UseShellExecute = false,
             CreateNoWindow = true
         });
+    }
+
+    // ==================== 快捷操作 ====================
+    private void LaunchGame_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastGameInfo is null || string.IsNullOrEmpty(_lastGameInfo.ExeName)) return;
+        var exe = Path.Combine(_lastGameInfo.GameDir, _lastGameInfo.ExeName);
+        if (!File.Exists(exe)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                WorkingDirectory = _lastGameInfo.GameDir,
+                UseShellExecute = true
+            });
+            AppendLog($"已启动游戏: {_lastGameInfo.ExeName}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"启动游戏失败: {ex.Message}");
+        }
     }
 
     private void OpenGameDir_Click(object sender, RoutedEventArgs e)
@@ -445,6 +1040,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OpenAppRoot_Click(object sender, RoutedEventArgs e)
+    {
+        OpenInExplorer(_installRoot);
+    }
+
+    private void ClearLog_Click(object sender, RoutedEventArgs e)
+    {
+        LogBox.Text = "";
+    }
+
     private static void OpenInExplorer(string path)
     {
         try
@@ -455,10 +1060,14 @@ public sealed partial class MainWindow : Window
                 UseShellExecute = true
             });
         }
-        catch
-        {
-            // ignore shell open errors
-        }
+        catch { }
+    }
+
+    private static string FormatBytes(ulong bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F2} MB";
     }
 
     private void SetBusy(bool busy, string? statusLog = null)
@@ -471,6 +1080,8 @@ public sealed partial class MainWindow : Window
         CheckPluginUpdateBtn.IsEnabled = !busy;
         UninstallBtn.IsEnabled = !busy;
         CheckAppUpdateBtn.IsEnabled = !busy;
+        ClearCacheBtn.IsEnabled = !busy;
+        RefreshCacheBtn.IsEnabled = !busy;
         ApplyAppUpdateBtn.IsEnabled = !busy && !string.IsNullOrEmpty(_pendingAppUpdate?.DownloadUrl);
 
         if (!string.IsNullOrEmpty(statusLog))
