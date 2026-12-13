@@ -95,7 +95,7 @@ pub fn detect_unity_game(dir: &str) -> Result<GameInfo, String> {
                             has_il2cpp_data = true;
                             // IL2CPP 检查 global-metadata.dat 中是否引用 TextMeshPro
                             let meta = p.join("il2cpp_data").join("Metadata").join("global-metadata.dat");
-                            if let Ok(mut mf) = File::open(&meta) {
+                            if let Ok(mf) = File::open(&meta) {
                                 let mut buf = Vec::new();
                                 if mf.take(2 * 1024 * 1024).read_to_end(&mut buf).is_ok() {
                                     has_tmp = buf

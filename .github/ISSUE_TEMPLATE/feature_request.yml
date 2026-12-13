@@ -1,0 +1,20 @@
+name: 功能建议
+description: 为 UniLex 提出新功能、界面改进或新框架适配建议
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: 你希望解决什么问题？
+      placeholder: 描述你在使用中遇到的痛点或场景
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式
+      placeholder: 你希望 UniLex 怎么表现或提供什么选项？
+    validations:
+      required: true

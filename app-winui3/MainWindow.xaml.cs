@@ -24,54 +24,12 @@ using WinRT.Interop;
 
 namespace UniLex;
 
-internal sealed class UserSettings
-{
-    public string Theme { get; set; } = "System"; // "System" | "Light" | "Dark"
-    public string UpdateChannel { get; set; } = "Stable"; // "Stable" | "Beta"
-    public string MirrorPrefix { get; set; } = "";
-    public string Endpoint { get; set; } = "GoogleTranslateV2";
-    public string FromLang { get; set; } = "ja";
-    public string TargetLang { get; set; } = "zh-CN";
-    public bool ForceUiResizing { get; set; } = true;
-    public uint ForceSplitChars { get; set; } = 28;
-    public string LineSpacingScale { get; set; } = "0.85";
-    public bool TextGetterCompat { get; set; } = true;
-    public string CustomEndpointUrl { get; set; } = "";
-    public bool EnableBatching { get; set; } = true;
-    public uint MaxCharsPerTranslation { get; set; } = 400;
-    public bool IgnoreWhitespaceInDialogue { get; set; } = true;
-    public uint MinDialogueChars { get; set; } = 20;
-    public bool ReloadTranslationsOnFileChange { get; set; } = true;
-    public string OverrideFont { get; set; } = "";
-    public string FallbackTmpFont { get; set; } = "";
-    public bool AutoInstallTmpFont { get; set; } = true;
-    public bool EnableUgui { get; set; } = true;
-    public bool EnableNgui { get; set; } = true;
-    public bool EnableTmp { get; set; } = true;
-    public bool EnableImgui { get; set; } = true;
-    public bool EnableTextMesh { get; set; } = true;
-    public string DeepLAuthKey { get; set; } = "";
-    public string BaiduAppId { get; set; } = "";
-    public string BaiduAppSecret { get; set; } = "";
-    public string GoogleApiKey { get; set; } = "";
-}
-
-internal sealed class ManagedGameRecord
-{
-    public string GameDir { get; set; } = "";
-    public string DisplayName { get; set; } = "";
-    public string ExeName { get; set; } = "";
-    public string Backend { get; set; } = "";
-    public string Arch { get; set; } = "";
-    public string Loader { get; set; } = "";
-    public bool HasXUnity { get; set; }
-    public string LastUpdated { get; set; } = "";
-}
-
 public sealed partial class MainWindow : Window
 {
     private const string RepoOwner = "IASUI";
     private const string RepoName = "UniLex";
+    private const int MinWindowWidth = 880;
+    private const int MinWindowHeight = 620;
 
     private static string CurrentVersion
     {
@@ -91,8 +49,7 @@ public sealed partial class MainWindow : Window
     private readonly string _installRoot;
     private readonly string _cacheDir;
     private readonly string _dataDir;
-    private readonly string _settingsPath;
-    private readonly string _gamesPath;
+    private readonly LocalStoreService _store;
 
     private UserSettings _settings = new();
     private List<ManagedGameRecord> _gamesHistory = [];
@@ -113,15 +70,13 @@ public sealed partial class MainWindow : Window
         _installRoot = ResolveInstallRoot();
         _cacheDir = Path.Combine(_installRoot, "cache");
         _dataDir = Path.Combine(_installRoot, "data");
-        _settingsPath = Path.Combine(_dataDir, "settings.json");
-        _gamesPath = Path.Combine(_dataDir, "games.json");
+        _store = new LocalStoreService(_dataDir);
 
         VersionBadge.Text = $"v{CurrentVersion}";
         AboutTitleText.Text = $"UniLex · 译典 v{CurrentVersion}";
 
-        ConfigureWindowChrome();
-
         LoadLocalState();
+        ConfigureWindowChrome();
         ApplyThemeFromSettings();
         ApplyConfigScopeVisuals();
         UpdateAdvancedSummary();
@@ -131,11 +86,15 @@ public sealed partial class MainWindow : Window
         SyncTitleBarColors();
 
         // 启动时兜底清理上次自更新临时目录
-        CleanupResidualUpdateTemp();
+        SelfUpdateService.CleanupResidualUpdateTemp(_cacheDir);
 
         NativeCore.EnableProgressCallback();
         NativeCore.ProgressChanged += OnNativeProgressChanged;
-        this.Closed += (_, _) => NativeCore.ProgressChanged -= OnNativeProgressChanged;
+        this.Closed += (_, _) =>
+        {
+            NativeCore.ProgressChanged -= OnNativeProgressChanged;
+            SaveWindowSizeIfNormal();
+        };
 
         _ = RefreshCacheInfoAsync();
         RenderGamesHistory();
@@ -155,14 +114,19 @@ public sealed partial class MainWindow : Window
         return baseDir;
     }
 
-    private void CleanupResidualUpdateTemp()
+    private void SaveWindowSizeIfNormal()
     {
         try
         {
-            var residual = Path.Combine(_cacheDir, "_update");
-            if (Directory.Exists(residual))
+            if (this.AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Restored)
             {
-                Directory.Delete(residual, recursive: true);
+                var sz = this.AppWindow.Size;
+                if (sz.Width >= MinWindowWidth && sz.Height >= MinWindowHeight)
+                {
+                    _settings.WindowWidth = sz.Width;
+                    _settings.WindowHeight = sz.Height;
+                    _store.SaveSettings(_settings);
+                }
             }
         }
         catch { }
@@ -182,7 +146,22 @@ public sealed partial class MainWindow : Window
             tb.ButtonInactiveBackgroundColor = Colors.Transparent;
         }
 
-        this.AppWindow.Resize(new SizeInt32(1100, 760));
+        int w = Math.Max(MinWindowWidth, _settings.WindowWidth > 0 ? _settings.WindowWidth : 1120);
+        int h = Math.Max(MinWindowHeight, _settings.WindowHeight > 0 ? _settings.WindowHeight : 760);
+        this.AppWindow.Resize(new SizeInt32(w, h));
+
+        // 限制最小窗口尺寸，防止拖太窄挤乱排版
+        this.AppWindow.Changed += (_, args) =>
+        {
+            if (!args.DidSizeChange) return;
+            var cur = this.AppWindow.Size;
+            int clampedW = Math.Max(MinWindowWidth, cur.Width);
+            int clampedH = Math.Max(MinWindowHeight, cur.Height);
+            if (clampedW != cur.Width || clampedH != cur.Height)
+            {
+                this.AppWindow.Resize(new SizeInt32(clampedW, clampedH));
+            }
+        };
 
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "UniLex.ico");
         if (File.Exists(icoPath))
@@ -567,6 +546,34 @@ public sealed partial class MainWindow : Window
                     }
                     ApplyConfigScopeVisuals();
                     UpdateConfigPageHeader();
+
+                    var loaderDesc = info.ActiveLoader != "None"
+                        ? $"{info.ActiveLoader}（已安装）"
+                        : $"{info.RecommendedLoader}（自动推荐）";
+                    if (info.HasXUnity)
+                    {
+                        SetUserStatus(
+                            "success",
+                            $"已汉化就绪 · {gameLabel}",
+                            "已自动读取该游戏独立配置，可直接启动或微调参数",
+                            $"✓ 引擎识别：{info.Backend}{verLabel} ({info.Arch})",
+                            $"✓ 加载框架：{loaderDesc}",
+                            info.HasTmp ? "✓ 字体组件：检测到 TextMeshPro（支持自动防方块字）" : "✓ 字体组件：标准 UI 文本渲染",
+                            "→ 点上方「启动游戏」即可游玩，改完参数点「仅保存配置」游戏内 ALT+R 生效"
+                        );
+                    }
+                    else
+                    {
+                        SetUserStatus(
+                            "info",
+                            $"已识别游戏 · {gameLabel}",
+                            "尚未部署汉化，确认语言后点击底部「一键部署」",
+                            $"✓ 引擎识别：{info.Backend}{verLabel} ({info.Arch})",
+                            $"✓ 推荐方案：{loaderDesc}",
+                            info.HasTmp ? "✓ 检测到 TextMeshPro：部署时将自动安装适配中文回退字体" : "✓ 已套用全局默认排版模板（自动换行防溢出）",
+                            "→ 点击右下角蓝色「一键部署 / 更新汉化」即可完成安装"
+                        );
+                    }
                 }
 
                 UpdateQuickButtons(info);
@@ -1123,7 +1130,7 @@ public sealed partial class MainWindow : Window
             BaiduAppId: CfgBaiduAppIdBox?.Text?.Trim() ?? string.Empty,
             BaiduAppSecret: CfgBaiduSecretBox?.Text?.Trim() ?? string.Empty,
             GoogleApiKey: CfgGoogleKeyBox?.Text?.Trim() ?? string.Empty,
-            ExtraIniEntries: _modifiedExtraIni.Count > 0 ? _modifiedExtraIni.Values.ToList() : null
+            ExtraIniEntries: _modifiedExtraIni.Values.ToList()
         );
     }
 
@@ -1171,22 +1178,69 @@ public sealed partial class MainWindow : Window
 
         // 部署单游戏只写入该游戏目录，不污染全局默认模板
         var req = BuildInstallRequest(dir);
+        bool isReinstall = ForceReinstallCheck.IsChecked == true;
+        var actionTitle = isReinstall ? "正在重新安装汉化框架..." : "正在部署 / 更新汉化...";
 
-        SetBusy(true, "正在检查本地缓存并部署汉化框架与配置...");
+        SetUserStatus(
+            "working",
+            actionTitle,
+            "请稍候，顶部进度条实时显示下载与解压速度",
+            "⟳ 正在校验本地缓存并匹配最佳插件版本...",
+            "⟳ 完成后将自动无损写入汉化配置文件"
+        );
+        SetBusy(true, actionTitle);
+        bool installOk = false;
+        string? installMsg = null;
+        string? installErr = null;
         try
         {
             var res = await Task.Run(() => NativeCore.InstallAndConfigure(req));
+            installOk = res.Ok;
+            installMsg = res.Data;
+            installErr = res.Error;
             AppendLog(res.Ok ? (res.Data ?? "部署完成。") : $"部署失败: {res.Error}");
         }
         catch (Exception ex)
         {
+            installErr = ex.Message;
             AppendLog($"部署过程异常: {ex.Message}");
         }
         finally
         {
             SetBusy(false);
-            await RunDetectAsync(dir);
             await RefreshCacheInfoAsync();
+        }
+
+        if (installOk)
+        {
+            await RunDetectAsync(dir);
+            DetectBar.IsOpen = true;
+            DetectBar.Severity = InfoBarSeverity.Success;
+            DetectBar.Title = isReinstall ? "重新安装完成" : "一键部署完成";
+            DetectBar.Message = "汉化框架与配置已全部就绪，点击「启动游戏」即可开始游玩！";
+            var summaryFirstLine = (installMsg ?? "部署完成").Split('\n').FirstOrDefault()?.Trim() ?? "部署完成";
+            SetUserStatus(
+                "success",
+                isReinstall ? "重新安装成功！" : "汉化部署成功！",
+                $"完成时间 {DateTime.Now:HH:mm:ss}",
+                $"✓ {summaryFirstLine}",
+                "✓ 配置文件已无损写入（未改动全局默认模板）",
+                "→ 点击上方「启动游戏」即可体验汉化（游戏内 ALT+0 呼出面板）"
+            );
+        }
+        else
+        {
+            DetectBar.IsOpen = true;
+            DetectBar.Severity = InfoBarSeverity.Error;
+            DetectBar.Title = isReinstall ? "重新安装失败" : "部署失败";
+            DetectBar.Message = installErr ?? "未知错误";
+            SetUserStatus(
+                "error",
+                isReinstall ? "重新安装失败" : "部署失败",
+                "请检查下方原因，或展开技术日志排查",
+                $"✕ 失败原因：{installErr ?? "未知错误"}",
+                "→ 若为网络问题，可在「设置与关于」配置 GitHub 加速镜像后重试"
+            );
         }
     }
 
@@ -1219,6 +1273,13 @@ public sealed partial class MainWindow : Window
                 DetectBar.Title = "配置已保存";
                 DetectBar.Message = "已直接写入游戏 Config.ini，如游戏运行中按 ALT + R 即可热重载生效！";
                 ConfigFooterStatusText.Text = $"[{DateTime.Now:HH:mm:ss}] 已无损保存至游戏 Config.ini，游戏内按 ALT + R 立即生效！";
+                SetUserStatus(
+                    "success",
+                    "配置已保存至当前游戏",
+                    $"保存时间 {DateTime.Now:HH:mm:ss}",
+                    "✓ 已无损合并写入游戏 Config.ini（不影响全局默认模板）",
+                    "→ 如果游戏正在运行，切回游戏按 ALT + R 即可热重载生效！"
+                );
                 AppendLog(res.Data ?? "配置已保存。");
                 await LoadExistingGameIniAsync(dir);
             }
@@ -1229,6 +1290,12 @@ public sealed partial class MainWindow : Window
                 DetectBar.Title = "保存配置失败";
                 DetectBar.Message = res.Error ?? "未知错误";
                 ConfigFooterStatusText.Text = $"保存失败：{res.Error}";
+                SetUserStatus(
+                    "error",
+                    "保存配置失败",
+                    res.Error ?? "未知错误",
+                    $"✕ {res.Error ?? "未知错误"}"
+                );
                 AppendLog($"保存配置失败: {res.Error}");
             }
         }
@@ -1591,25 +1658,8 @@ public sealed partial class MainWindow : Window
     // ==================== 本地设置与主题切换 ====================
     private void LoadLocalState()
     {
-        try
-        {
-            if (File.Exists(_settingsPath))
-            {
-                var loaded = JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(_settingsPath));
-                if (loaded is not null) _settings = loaded;
-            }
-        }
-        catch { }
-
-        try
-        {
-            if (File.Exists(_gamesPath))
-            {
-                var loaded = JsonSerializer.Deserialize<List<ManagedGameRecord>>(File.ReadAllText(_gamesPath));
-                if (loaded is not null) _gamesHistory = loaded;
-            }
-        }
-        catch { }
+        _settings = _store.LoadSettings();
+        _gamesHistory = _store.LoadGamesHistory();
 
         MirrorBox.Text = _settings.MirrorPrefix;
         ApplySettingsToConfigControls(_settings, includeWorkbenchCombos: true);
@@ -1673,25 +1723,8 @@ public sealed partial class MainWindow : Window
         SaveSettings();
     }
 
-    private void SaveSettings()
-    {
-        try
-        {
-            Directory.CreateDirectory(_dataDir);
-            File.WriteAllText(_settingsPath, JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch { }
-    }
-
-    private void SaveGamesHistory()
-    {
-        try
-        {
-            Directory.CreateDirectory(_dataDir);
-            File.WriteAllText(_gamesPath, JsonSerializer.Serialize(_gamesHistory, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch { }
-    }
+    private void SaveSettings() => _store.SaveSettings(_settings);
+    private void SaveGamesHistory() => _store.SaveGamesHistory(_gamesHistory);
 
     private void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -1857,7 +1890,7 @@ public sealed partial class MainWindow : Window
             }
 
             AppendLog("更新包下载校验完成，正在启动替换脚本并重启 UniLex...");
-            LaunchSelfUpdateScript(updateTempRoot, zipPath);
+            SelfUpdateService.LaunchSelfUpdateScript(_installRoot, _cacheDir, updateTempRoot, zipPath);
             Application.Current.Exit();
         }
         catch (Exception ex)
@@ -1870,118 +1903,57 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void LaunchSelfUpdateScript(string updateTempRoot, string zipPath)
+    // ==================== 面向普通用户的可视化状态卡 ====================
+    private void SetUserStatus(string tone, string title, string subtitle, params string[] steps)
     {
-        var baseDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
-        var exePath = File.Exists(Path.Combine(_installRoot, "UniLex.exe"))
-            ? Path.Combine(_installRoot, "UniLex.exe")
-            : Process.GetCurrentProcess().MainModule?.FileName
-              ?? Path.Combine(baseDir, "UniLex.App.exe");
+        if (UserStatusTitle is null || UserStatusStepsPanel is null) return;
+        UserStatusTitle.Text = title;
+        UserStatusSubtitle.Text = subtitle;
 
-        var currentPid = Environment.ProcessId;
-        var scriptPath = Path.Combine(updateTempRoot, "apply-update.ps1");
-        var logPath = Path.Combine(_cacheDir, "update.log");
-
-        static string EscapePsSingleQuote(string s) => s.Replace("'", "''");
-
-        var script = $$"""
-            $ErrorActionPreference = 'Stop'
-            $pidToWait = {{currentPid}}
-            $zipFile = '{{EscapePsSingleQuote(zipPath)}}'
-            $installRoot = '{{EscapePsSingleQuote(_installRoot)}}'
-            $exeFile = '{{EscapePsSingleQuote(exePath)}}'
-            $tempRoot = '{{EscapePsSingleQuote(updateTempRoot)}}'
-            $logFile = '{{EscapePsSingleQuote(logPath)}}'
-            $stageDir = Join-Path $tempRoot 'stage'
-
-            function Write-UpdateLog([string]$msg) {
-                $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg"
-                Add-Content -Path $logFile -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
-            }
-
-            try {
-                # 立即切换工作目录到临时目录，防止 PowerShell 自身继承并占用 app\ 目录句柄导致无法删除
-                Set-Location -LiteralPath $tempRoot
-                Write-UpdateLog "Starting UniLex self-update. PID=$pidToWait, Root=$installRoot"
-                try {
-                    Wait-Process -Id $pidToWait -Timeout 20 -ErrorAction SilentlyContinue
-                } catch {}
-
-                for ($w = 0; $w -lt 15; $w++) {
-                    $running = Get-Process -Name 'UniLex.App' -ErrorAction SilentlyContinue | Where-Object {
-                        try { $_.Path -and $_.Path.StartsWith($installRoot, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
-                    }
-                    if (-not $running) { break }
-                    if ($w -ge 10) {
-                        $running | Stop-Process -Force -ErrorAction SilentlyContinue
-                    }
-                    Start-Sleep -Milliseconds 400
-                }
-                Start-Sleep -Milliseconds 400
-
-                Write-UpdateLog "Extracting $zipFile to $stageDir"
-                if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
-                Expand-Archive -Path $zipFile -DestinationPath $stageDir -Force
-
-                $wrapped = Join-Path $stageDir 'UniLex'
-                $sourceDir = if (Test-Path (Join-Path $wrapped 'UniLex.exe')) { $wrapped } else { $stageDir }
-                Write-UpdateLog "Syncing files from $sourceDir to $installRoot (preserving cache & data)"
-
-                $copied = $false
-                $lastErr = $null
-                for ($attempt = 1; $attempt -le 8; $attempt++) {
-                    try {
-                        foreach ($sub in @('app', 'native')) {
-                            $dstSub = Join-Path $installRoot $sub
-                            $srcSub = Join-Path $sourceDir $sub
-                            if ((Test-Path $srcSub) -and (Test-Path $dstSub)) {
-                                try {
-                                    Remove-Item -LiteralPath $dstSub -Recurse -Force
-                                } catch {
-                                    # 若外部程序（如资源管理器）仅锁定了目录本身，退化为清空其内部旧文件
-                                    Get-ChildItem -LiteralPath $dstSub -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-                                }
-                            }
-                        }
-                        Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installRoot -Recurse -Force
-                        $copied = $true
-                        break
-                    } catch {
-                        $lastErr = $_
-                        Write-UpdateLog "Sync attempt $attempt failed: $($_.Exception.Message)"
-                        Start-Sleep -Milliseconds 800
-                    }
-                }
-                if (-not $copied) {
-                    throw "替换文件失败（可能仍有文件被占用）: $($lastErr.Exception.Message)"
-                }
-
-                Write-UpdateLog "Launching updated $exeFile"
-                Set-Location -LiteralPath $installRoot
-                Start-Process -FilePath $exeFile -WorkingDirectory $installRoot
-                Start-Sleep -Milliseconds 500
-                Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
-                Write-UpdateLog "Update completed successfully."
-            } catch {
-                $errMsg = $_.Exception.Message
-                Write-UpdateLog "FATAL ERROR: $errMsg"
-                try {
-                    $wshell = New-Object -ComObject WScript.Shell
-                    $wshell.Popup("UniLex 自动更新替换失败：`n$errMsg`n`n详细日志已保存至：`n$logFile", 0, "UniLex 更新失败", 16) | Out-Null
-                } catch {}
-            }
-            """;
-
-        File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-
-        Process.Start(new ProcessStartInfo
+        switch (tone)
         {
-            FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
-            WorkingDirectory = updateTempRoot,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        });
+            case "success":
+                UserStatusBadge.Background = new SolidColorBrush(Color.FromArgb(36, 16, 185, 129));
+                UserStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 52, 211, 153));
+                UserStatusIcon.Glyph = "\uE73E";
+                break;
+            case "error":
+                UserStatusBadge.Background = new SolidColorBrush(Color.FromArgb(40, 239, 68, 68));
+                UserStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 248, 113, 113));
+                UserStatusIcon.Glyph = "\uEA39";
+                break;
+            case "working":
+                UserStatusBadge.Background = new SolidColorBrush(Color.FromArgb(36, 245, 158, 11));
+                UserStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 251, 191, 36));
+                UserStatusIcon.Glyph = "\uE895";
+                break;
+            default:
+                UserStatusBadge.Background = new SolidColorBrush(Color.FromArgb(36, 59, 130, 246));
+                UserStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 96, 165, 250));
+                UserStatusIcon.Glyph = "\uE946";
+                break;
+        }
+
+        UserStatusStepsPanel.Children.Clear();
+        foreach (var step in steps)
+        {
+            if (string.IsNullOrWhiteSpace(step)) continue;
+            UserStatusStepsPanel.Children.Add(new TextBlock
+            {
+                Text = step,
+                FontSize = 12,
+                Opacity = 0.86,
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+    }
+
+    private void CopyLog_Click(object sender, RoutedEventArgs e)
+    {
+        var pkg = new DataPackage();
+        pkg.SetText(LogBox.Text ?? "");
+        Clipboard.SetContent(pkg);
+        UserStatusSubtitle.Text = "技术日志已复制到剪贴板。";
     }
 
     // ==================== 快捷操作 ====================

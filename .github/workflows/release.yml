@@ -19,6 +19,8 @@ concurrency:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-windows:
@@ -63,12 +65,9 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust builds (core-rs & launcher-rs)
+      - name: Cache Rust Workspace
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            core-rs
-            launcher-rs
           cache-on-failure: true
 
       - name: Setup .NET 8
@@ -84,22 +83,15 @@ jobs:
           restore-keys: |
             nuget-win-x64-
 
-      - name: Test & Build Rust Core and Launcher (Release)
+      - name: Test & Build Rust Workspace (Release)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Push-Location core-rs
-          # 使用 --release 跑单测，复用 Release 依赖编译产物，避免 Debug+Release 双重编译
-          cargo test --release
+          # 根目录 Cargo Workspace 统一测试与构建，复用同一套 Release 依赖产物
+          cargo test --release -p unilex_core
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --release
+          cargo build --release --workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Pop-Location
-
-          Push-Location launcher-rs
-          cargo build --release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Pop-Location
 
       - name: Publish WinUI 3 (Framework-Dependent & Optional Standalone)
         shell: pwsh
@@ -136,8 +128,8 @@ jobs:
               -o $appDir
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-            Copy-Item "launcher-rs/target/release/UniLex.exe" "$StageRoot/UniLex.exe" -Force
-            Copy-Item "core-rs/target/release/unilex_core.dll" "$nativeDir/unilex_core.dll" -Force
+            Copy-Item "target/release/UniLex.exe" "$StageRoot/UniLex.exe" -Force
+            Copy-Item "target/release/unilex_core.dll" "$nativeDir/unilex_core.dll" -Force
 
             # 清理除 zh-CN / en-US 外的冗余多语言目录
             $keepDirs = @("zh-CN", "en-US", "Assets")
@@ -269,6 +261,15 @@ jobs:
 
           $footer = "`n`n---`n### 下载说明`n- **标准安装版（推荐）**：``UniLex-Setup-win-x64.exe``（约 9 MB，自动检测并按需在线补装 .NET 8 与 Windows App Runtime 1.7，已装则直接跳过）`n- **零依赖独立绿色版**：``UniLex-Standalone-win-x64.zip``（内置完整运行库，无需安装任何环境，解压即用）`n- **精简绿色版**：``UniLex-Portable-win-x64.zip``（约 12 MB，适合已装运行库的用户与在线增量更新）"
           Set-Content -Path $notesFile -Value ($preBanner + $extracted + $footer) -Encoding UTF8
+
+      - name: Attest Build Provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/UniLex-Setup-win-x64.exe
+            dist/UniLex-Portable-win-x64.zip
+            dist/UniLex-Standalone-win-x64.zip
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

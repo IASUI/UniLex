@@ -1,6 +1,11 @@
 # Rust
+target/
 core-rs/target/
 launcher-rs/target/
+
+# Runtime portable data
+cache/
+data/
 
 # .NET / WinUI 3
 app-winui3/bin/

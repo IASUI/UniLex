@@ -19,6 +19,9 @@ const MB_ICONERROR: u32 = 0x10;
 const MB_ICONWARNING: u32 = 0x30;
 const IDYES: i32 = 6;
 const SW_SHOWNORMAL: i32 = 1;
+const SW_RESTORE: i32 = 9;
+const SYNCHRONIZE: u32 = 0x0010_0000;
+const SINGLE_INSTANCE_MUTEX: &str = r"Local\UniLex_SingleInstance_8E3C6B72";
 
 const DOTNET8_DOWNLOAD_URL: &str = "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe";
 const WASDK17_DOWNLOAD_URL: &str =
@@ -32,6 +35,15 @@ extern "system" {
         caption: *const u16,
         utype: u32,
     ) -> i32;
+    fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut core::ffi::c_void;
+    fn ShowWindow(hwnd: *mut core::ffi::c_void, cmd_show: i32) -> i32;
+    fn SetForegroundWindow(hwnd: *mut core::ffi::c_void) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenMutexW(desired_access: u32, inherit_handle: i32, name: *const u16) -> isize;
+    fn CloseHandle(handle: isize) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -294,7 +306,29 @@ fn preflight_check_runtimes(app_dir: &Path) -> bool {
     false
 }
 
+fn activate_existing_instance_if_running() -> bool {
+    let mutex_name = to_wide(SINGLE_INSTANCE_MUTEX);
+    let handle = unsafe { OpenMutexW(SYNCHRONIZE, 0, mutex_name.as_ptr()) };
+    if handle == 0 {
+        return false;
+    }
+    unsafe {
+        CloseHandle(handle);
+        let title = to_wide("UniLex · 译典");
+        let hwnd = FindWindowW(core::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+    }
+    true
+}
+
 fn main() {
+    if activate_existing_instance_if_running() {
+        return;
+    }
+
     let exe_path = match env::current_exe() {
         Ok(p) => p,
         Err(e) => {

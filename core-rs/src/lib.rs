@@ -1,8 +1,10 @@
 mod cache;
 mod detector;
 mod github;
+mod ini;
 mod installer;
 mod progress;
+mod tmp_font;
 
 use serde::Serialize;
 use std::ffi::{CStr, CString};

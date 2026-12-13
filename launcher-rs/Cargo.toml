@@ -1,8 +1,10 @@
 [package]
 name = "unilex_launcher"
-version = "1.5.0"
-edition = "2021"
-description = "Lightweight native launcher for UniLex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lightweight native launcher and runtime preflight checker for UniLex"
 
 [[bin]]
 name = "UniLex"
@@ -10,9 +12,3 @@ path = "src/main.rs"
 
 [build-dependencies]
 winresource = "0.1"
-
-[profile.release]
-opt-level = "z"
-lto = "thin"
-strip = true
-panic = "abort"

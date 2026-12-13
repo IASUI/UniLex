@@ -1,0 +1,47 @@
+name: Bug 反馈
+description: 反馈 UniLex 使用中的异常、闪退或汉化失效问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: app_version
+    attributes:
+      label: UniLex 版本号
+      description: 可在软件左上角标题栏或「设置与关于」查看
+      placeholder: 例如 v1.5.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: 目标游戏后端与加载器
+      options:
+        - Mono + BepInEx 5
+        - Mono + ReiPatcher (Unity 4.x)
+        - IL2CPP + BepInEx 6 (BE / pre.2)
+        - MelonLoader + MelonMod
+        - 不确定 / 识别失败
+    validations:
+      required: true
+
+  - type: input
+    id: unity_version
+    attributes:
+      label: 游戏 Unity 版本（可选）
+      placeholder: 例如 4.6.0f3 / 2022.3.15f1 / 6000.0.x
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请描述具体表现（请勿包含个人隐私路径）
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 技术日志（可选）
+      description: 可在工作台展开「详细技术日志（排错用）」点击「复制」后粘贴（建议去除个人路径）
+      render: text
