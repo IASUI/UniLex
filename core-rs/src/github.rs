@@ -1,9 +1,11 @@
 use crate::progress::{self, download_bytes_with_progress};
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
+use reqwest::redirect;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Cursor, Write};
 use std::path::Path;
+use std::thread;
 use std::time::Duration;
 use zip::ZipArchive;
 
@@ -55,8 +57,20 @@ pub struct AppUpdateInfo {
 pub fn build_api_client() -> Result<Client, String> {
     Client::builder()
         .user_agent("UniLex/1.2")
+        .pool_max_idle_per_host(0)
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))
+}
+
+fn build_no_redirect_client() -> Result<Client, String> {
+    Client::builder()
+        .user_agent("UniLex/1.2")
+        .pool_max_idle_per_host(0)
+        .redirect(redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))
 }
@@ -64,10 +78,36 @@ pub fn build_api_client() -> Result<Client, String> {
 pub fn build_download_client() -> Result<Client, String> {
     Client::builder()
         .user_agent("UniLex/1.2")
+        .pool_max_idle_per_host(0)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| format!("创建 HTTP 下载客户端失败: {}", e))
+}
+
+fn get_with_retry(
+    client: &Client,
+    url: &str,
+    accept: Option<&str>,
+    label: &str,
+) -> Result<Response, String> {
+    let mut last_err = String::new();
+    for attempt in 1..=3 {
+        let mut req = client.get(url);
+        if let Some(a) = accept {
+            req = req.header("Accept", a);
+        }
+        match req.send() {
+            Ok(resp) => return Ok(resp),
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt < 3 {
+                    thread::sleep(Duration::from_millis(450 * attempt as u64));
+                }
+            }
+        }
+    }
+    Err(format!("请求 {} 失败（已重试 3 次）: {}", label, last_err))
 }
 
 fn fetch_json<T: for<'de> Deserialize<'de>>(
@@ -75,11 +115,7 @@ fn fetch_json<T: for<'de> Deserialize<'de>>(
     url: &str,
     label: &str,
 ) -> Result<T, String> {
-    let resp = client
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .map_err(|e| format!("请求 {} 失败: {}", label, e))?;
+    let resp = get_with_retry(client, url, Some("application/vnd.github+json"), label)?;
 
     let status = resp.status();
     if !status.is_success() {
@@ -141,16 +177,13 @@ fn fetch_tag_assets_via_web(
         "https://github.com/{}/{}/releases/expanded_assets/{}",
         owner, repo, tag
     );
-    let resp = client
-        .get(&url)
-        .send()
-        .map_err(|e| format!("获取 {}/{} 附件列表失败: {}", owner, repo, e))?;
+    let label = format!("{}/{} 附件列表", owner, repo);
+    let resp = get_with_retry(client, &url, None, &label)?;
 
     if !resp.status().is_success() {
         return Err(format!(
-            "获取 {}/{} 附件列表返回 HTTP {}",
-            owner,
-            repo,
+            "获取 {} 返回 HTTP {}",
+            label,
             resp.status().as_u16()
         ));
     }
@@ -161,38 +194,43 @@ fn fetch_tag_assets_via_web(
     Ok(parse_expanded_assets_html(&html))
 }
 
-/// 通过 `https://github.com/{owner}/{repo}/releases/latest` 网页跳转获取最新 Release（无 API 速率限制）
+/// 通过 `https://github.com/{owner}/{repo}/releases/latest` 的 302 Location 头获取最新 Tag（无 API 限流、无需下载大 HTML）
 /// 返回 `Ok(None)` 表示该仓库尚未发布任何 Release。
 fn fetch_latest_release_via_web(
     client: &Client,
     owner: &str,
     repo: &str,
 ) -> Result<Option<GhRelease>, String> {
+    let no_redir = build_no_redirect_client()?;
     let latest_url = format!("https://github.com/{}/{}/releases/latest", owner, repo);
-    let resp = client
-        .get(&latest_url)
-        .send()
-        .map_err(|e| format!("访问 {}/{} 最新 Release 页面失败: {}", owner, repo, e))?;
+    let label = format!("{}/{} 最新 Release", owner, repo);
+    let resp = get_with_retry(&no_redir, &latest_url, None, &label)?;
 
     let status = resp.status();
     if status.as_u16() == 404 {
         return Ok(None);
     }
-    if !status.is_success() {
+
+    let target_url = if status.is_redirection() {
+        resp.headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string()
+    } else if status.is_success() {
+        resp.url().as_str().to_string()
+    } else {
         return Err(format!(
-            "访问 {}/{} Release 页面返回 HTTP {}",
-            owner,
-            repo,
+            "访问 {} 返回 HTTP {}",
+            label,
             status.as_u16()
         ));
-    }
+    };
 
-    let final_url = resp.url().as_str().to_string();
-    // 有 Release 时重定向至 .../releases/tag/<tag>；无 Release 时停留在 .../releases
     let tag_marker = "/releases/tag/";
-    let tag = match final_url.find(tag_marker) {
+    let tag = match target_url.find(tag_marker) {
         Some(idx) => {
-            let tail = &final_url[idx + tag_marker.len()..];
+            let tail = &target_url[idx + tag_marker.len()..];
             tail.split(['?', '#']).next().unwrap_or("").trim().to_string()
         }
         None => return Ok(None),
@@ -203,9 +241,14 @@ fn fetch_latest_release_via_web(
     }
 
     let assets = fetch_tag_assets_via_web(client, owner, repo, &tag)?;
+    let html_url = if target_url.starts_with("http") {
+        target_url
+    } else {
+        format!("https://github.com{}", target_url)
+    };
     Ok(Some(GhRelease {
         tag_name: tag,
-        html_url: final_url,
+        html_url,
         body: None,
         prerelease: false,
         assets,

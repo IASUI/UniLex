@@ -52,14 +52,43 @@ pub fn report(stage: &str, downloaded: u64, total: u64, speed_bps: u64) {
     }
 }
 
-/// 分块流式下载，带实时进度、速率统计、20 秒断流超时（由 Client read_timeout 保障）与随时取消支持
+/// 分块流式下载，带实时进度、速率统计、代理抖动自动重试（最多 3 次）与随时取消支持
 pub fn download_bytes_with_progress(
     client: &Client,
     url: &str,
     label: &str,
 ) -> Result<Vec<u8>, String> {
+    let mut last_err = String::new();
+    for attempt in 1..=3 {
+        check_cancelled()?;
+        if attempt == 1 {
+            report(&format!("正在连接 {}...", label), 0, 0, 0);
+        } else {
+            report(
+                &format!("网络波动，正在第 {}/3 次重试连接 {}...", attempt, label),
+                0,
+                0,
+                0,
+            );
+            std::thread::sleep(Duration::from_millis(600 * attempt as u64));
+            check_cancelled()?;
+        }
+
+        match download_once(client, url, label) {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) => {
+                if is_cancelled() {
+                    return Err(err);
+                }
+                last_err = err;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn download_once(client: &Client, url: &str, label: &str) -> Result<Vec<u8>, String> {
     check_cancelled()?;
-    report(&format!("正在连接 {}...", label), 0, 0, 0);
 
     let mut resp = client.get(url).send().map_err(|e| {
         if e.is_timeout() {
@@ -101,7 +130,7 @@ pub fn download_bytes_with_progress(
         check_cancelled()?;
         let n = resp.read(&mut buf).map_err(|e| {
             if e.kind() == std::io::ErrorKind::TimedOut || e.kind() == std::io::ErrorKind::WouldBlock {
-                format!("下载 {} 断流超时（超过 20 秒无数据返回），建议切换 GitHub 加速镜像重试", label)
+                format!("下载 {} 断流超时，建议切换 GitHub 加速镜像重试", label)
             } else {
                 format!("读取 {} 下载流中断: {}", label, e)
             }
