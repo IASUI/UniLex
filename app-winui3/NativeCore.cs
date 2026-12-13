@@ -8,6 +8,12 @@ using System.Text.Json.Serialization;
 
 namespace UniLex;
 
+public sealed record IniEntryDto(
+    [property: JsonPropertyName("section")] string Section,
+    [property: JsonPropertyName("key")] string Key,
+    [property: JsonPropertyName("value")] string Value
+);
+
 public sealed record InstallRequest(
     [property: JsonPropertyName("game_dir")] string GameDir,
     [property: JsonPropertyName("endpoint")] string Endpoint,
@@ -22,7 +28,23 @@ public sealed record InstallRequest(
     [property: JsonPropertyName("force_split_chars")] uint ForceSplitChars,
     [property: JsonPropertyName("line_spacing_scale")] string LineSpacingScale,
     [property: JsonPropertyName("text_getter_compat")] bool TextGetterCompat,
-    [property: JsonPropertyName("custom_endpoint_url")] string CustomEndpointUrl
+    [property: JsonPropertyName("custom_endpoint_url")] string CustomEndpointUrl,
+    [property: JsonPropertyName("enable_batching")] bool EnableBatching = true,
+    [property: JsonPropertyName("max_chars_per_translation")] uint MaxCharsPerTranslation = 400,
+    [property: JsonPropertyName("ignore_whitespace_in_dialogue")] bool IgnoreWhitespaceInDialogue = true,
+    [property: JsonPropertyName("min_dialogue_chars")] uint MinDialogueChars = 20,
+    [property: JsonPropertyName("reload_translations_on_file_change")] bool ReloadTranslationsOnFileChange = true,
+    [property: JsonPropertyName("override_font")] string OverrideFont = "",
+    [property: JsonPropertyName("enable_ugui")] bool EnableUgui = true,
+    [property: JsonPropertyName("enable_ngui")] bool EnableNgui = true,
+    [property: JsonPropertyName("enable_tmp")] bool EnableTmp = true,
+    [property: JsonPropertyName("enable_imgui")] bool EnableImgui = true,
+    [property: JsonPropertyName("enable_text_mesh")] bool EnableTextMesh = true,
+    [property: JsonPropertyName("deepl_auth_key")] string DeepLAuthKey = "",
+    [property: JsonPropertyName("baidu_app_id")] string BaiduAppId = "",
+    [property: JsonPropertyName("baidu_app_secret")] string BaiduAppSecret = "",
+    [property: JsonPropertyName("google_api_key")] string GoogleApiKey = "",
+    [property: JsonPropertyName("extra_ini_entries")] List<IniEntryDto>? ExtraIniEntries = null
 );
 
 public sealed record GameIniConfigDto(
@@ -35,7 +57,23 @@ public sealed record GameIniConfigDto(
     [property: JsonPropertyName("force_split_chars")] uint ForceSplitChars,
     [property: JsonPropertyName("line_spacing_scale")] string LineSpacingScale,
     [property: JsonPropertyName("text_getter_compat")] bool TextGetterCompat,
-    [property: JsonPropertyName("custom_endpoint_url")] string CustomEndpointUrl
+    [property: JsonPropertyName("custom_endpoint_url")] string CustomEndpointUrl,
+    [property: JsonPropertyName("enable_batching")] bool EnableBatching = true,
+    [property: JsonPropertyName("max_chars_per_translation")] uint MaxCharsPerTranslation = 400,
+    [property: JsonPropertyName("ignore_whitespace_in_dialogue")] bool IgnoreWhitespaceInDialogue = true,
+    [property: JsonPropertyName("min_dialogue_chars")] uint MinDialogueChars = 20,
+    [property: JsonPropertyName("reload_translations_on_file_change")] bool ReloadTranslationsOnFileChange = true,
+    [property: JsonPropertyName("override_font")] string OverrideFont = "",
+    [property: JsonPropertyName("enable_ugui")] bool EnableUgui = true,
+    [property: JsonPropertyName("enable_ngui")] bool EnableNgui = true,
+    [property: JsonPropertyName("enable_tmp")] bool EnableTmp = true,
+    [property: JsonPropertyName("enable_imgui")] bool EnableImgui = true,
+    [property: JsonPropertyName("enable_text_mesh")] bool EnableTextMesh = true,
+    [property: JsonPropertyName("deepl_auth_key")] string DeepLAuthKey = "",
+    [property: JsonPropertyName("baidu_app_id")] string BaiduAppId = "",
+    [property: JsonPropertyName("baidu_app_secret")] string BaiduAppSecret = "",
+    [property: JsonPropertyName("google_api_key")] string GoogleApiKey = "",
+    [property: JsonPropertyName("all_entries")] List<IniEntryDto>? AllEntries = null
 );
 
 public sealed record UninstallRequest(

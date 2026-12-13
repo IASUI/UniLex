@@ -18,6 +18,13 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct IniEntry {
+    pub section: String,
+    pub key: String,
+    pub value: String,
+}
+
 #[derive(Deserialize)]
 pub struct InstallConfig {
     pub game_dir: String,
@@ -44,6 +51,40 @@ pub struct InstallConfig {
     pub text_getter_compat: bool,
     #[serde(default)]
     pub custom_endpoint_url: String,
+    // 进阶高频项
+    #[serde(default = "default_true")]
+    pub enable_batching: bool,
+    #[serde(default = "default_max_chars")]
+    pub max_chars_per_translation: u32,
+    #[serde(default = "default_true")]
+    pub ignore_whitespace_in_dialogue: bool,
+    #[serde(default = "default_min_dialogue_chars")]
+    pub min_dialogue_chars: u32,
+    #[serde(default = "default_true")]
+    pub reload_translations_on_file_change: bool,
+    #[serde(default)]
+    pub override_font: String,
+    #[serde(default = "default_true")]
+    pub enable_ugui: bool,
+    #[serde(default = "default_true")]
+    pub enable_ngui: bool,
+    #[serde(default = "default_true")]
+    pub enable_tmp: bool,
+    #[serde(default = "default_true")]
+    pub enable_imgui: bool,
+    #[serde(default = "default_true")]
+    pub enable_text_mesh: bool,
+    #[serde(default)]
+    pub deepl_auth_key: String,
+    #[serde(default)]
+    pub baidu_app_id: String,
+    #[serde(default)]
+    pub baidu_app_secret: String,
+    #[serde(default)]
+    pub google_api_key: String,
+    // 用户在「完整 INI 键值编辑器」中显式修改过的附加项
+    #[serde(default)]
+    pub extra_ini_entries: Vec<IniEntry>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -58,6 +99,22 @@ pub struct GameIniConfig {
     pub line_spacing_scale: String,
     pub text_getter_compat: bool,
     pub custom_endpoint_url: String,
+    pub enable_batching: bool,
+    pub max_chars_per_translation: u32,
+    pub ignore_whitespace_in_dialogue: bool,
+    pub min_dialogue_chars: u32,
+    pub reload_translations_on_file_change: bool,
+    pub override_font: String,
+    pub enable_ugui: bool,
+    pub enable_ngui: bool,
+    pub enable_tmp: bool,
+    pub enable_imgui: bool,
+    pub enable_text_mesh: bool,
+    pub deepl_auth_key: String,
+    pub baidu_app_id: String,
+    pub baidu_app_secret: String,
+    pub google_api_key: String,
+    pub all_entries: Vec<IniEntry>,
 }
 
 fn default_split_chars() -> u32 {
@@ -66,6 +123,14 @@ fn default_split_chars() -> u32 {
 
 fn default_line_spacing() -> String {
     "0.85".to_string()
+}
+
+fn default_max_chars() -> u32 {
+    400
+}
+
+fn default_min_dialogue_chars() -> u32 {
+    20
 }
 
 #[derive(Deserialize)]
@@ -461,56 +526,119 @@ fn write_translator_ini(ini_path: &Path, cfg: &InstallConfig, info: &GameInfo) -
         endpoint = "GoogleTranslateCompat".to_string();
     }
 
-    let mut updates_map: Vec<(&str, &str, String)> = vec![
-        ("Service", "Endpoint", endpoint.clone()),
-        ("General", "Language", cfg.target_lang.trim().to_string()),
-        ("General", "FromLanguage", cfg.from_lang.trim().to_string()),
-        ("TextFrameworks", "EnableUGUI", "True".to_string()),
-        ("TextFrameworks", "EnableNGUI", "True".to_string()),
-        ("TextFrameworks", "EnableTextMeshPro", "True".to_string()),
-        ("TextFrameworks", "EnableIMGUI", "True".to_string()),
-        ("TextFrameworks", "EnableTextMesh", "True".to_string()),
-        ("Behaviour", "EnableUIResizing", "True".to_string()),
+    let b = |v: bool| if v { "True" } else { "False" }.to_string();
+
+    let mut owned_updates: Vec<(String, String, String)> = vec![
+        ("Service".into(), "Endpoint".into(), endpoint.clone()),
+        ("General".into(), "Language".into(), cfg.target_lang.trim().to_string()),
+        ("General".into(), "FromLanguage".into(), cfg.from_lang.trim().to_string()),
+        ("TextFrameworks".into(), "EnableUGUI".into(), b(cfg.enable_ugui)),
+        ("TextFrameworks".into(), "EnableNGUI".into(), b(cfg.enable_ngui)),
+        ("TextFrameworks".into(), "EnableTextMeshPro".into(), b(cfg.enable_tmp)),
+        ("TextFrameworks".into(), "EnableIMGUI".into(), b(cfg.enable_imgui)),
+        ("TextFrameworks".into(), "EnableTextMesh".into(), b(cfg.enable_text_mesh)),
+        ("Behaviour".into(), "EnableUIResizing".into(), "True".to_string()),
+        ("Behaviour".into(), "ForceUIResizing".into(), b(cfg.force_ui_resizing)),
         (
-            "Behaviour",
-            "ForceUIResizing",
-            if cfg.force_ui_resizing { "True" } else { "False" }.to_string(),
-        ),
-        (
-            "Behaviour",
-            "ForceSplitTextAfterCharacters",
+            "Behaviour".into(),
+            "ForceSplitTextAfterCharacters".into(),
             cfg.force_split_chars.to_string(),
         ),
         (
-            "Behaviour",
-            "ResizeUILineSpacingScale",
+            "Behaviour".into(),
+            "ResizeUILineSpacingScale".into(),
             cfg.line_spacing_scale.trim().to_string(),
         ),
         (
-            "Behaviour",
-            "TextGetterCompatibilityMode",
-            if cfg.text_getter_compat { "True" } else { "False" }.to_string(),
+            "Behaviour".into(),
+            "TextGetterCompatibilityMode".into(),
+            b(cfg.text_getter_compat),
+        ),
+        ("Behaviour".into(), "EnableBatching".into(), b(cfg.enable_batching)),
+        (
+            "Behaviour".into(),
+            "MaxCharactersPerTranslation".into(),
+            cfg.max_chars_per_translation.max(50).to_string(),
+        ),
+        (
+            "Behaviour".into(),
+            "IgnoreWhitespaceInDialogue".into(),
+            b(cfg.ignore_whitespace_in_dialogue),
+        ),
+        (
+            "Behaviour".into(),
+            "MinDialogueChars".into(),
+            cfg.min_dialogue_chars.to_string(),
+        ),
+        (
+            "Behaviour".into(),
+            "ReloadTranslationsOnFileChange".into(),
+            b(cfg.reload_translations_on_file_change),
         ),
     ];
 
     let tmp_font = cfg.fallback_tmp_font.trim();
     if !tmp_font.is_empty() || !ini_path.exists() {
-        updates_map.push(("Behaviour", "FallbackFontTextMeshPro", tmp_font.to_string()));
+        owned_updates.push((
+            "Behaviour".into(),
+            "FallbackFontTextMeshPro".into(),
+            tmp_font.to_string(),
+        ));
     }
-    // 注意：Unity 4.x 不支持 Font.CreateDynamicFontFromOSFont，切勿写入 OverrideFont=Microsoft YaHei
+
+    // 注意：Unity 4.x 不支持 Font.CreateDynamicFontFromOSFont，切勿写入 OverrideFont
     if is_legacy_unity {
-        updates_map.push(("Behaviour", "OverrideFont", String::new()));
+        owned_updates.push(("Behaviour".into(), "OverrideFont".into(), String::new()));
+    } else if !cfg.override_font.trim().is_empty() || ini_path.exists() {
+        owned_updates.push((
+            "Behaviour".into(),
+            "OverrideFont".into(),
+            cfg.override_font.trim().to_string(),
+        ));
     }
 
     let custom_url = cfg.custom_endpoint_url.trim();
     if !custom_url.is_empty() || endpoint == "CustomTranslate" {
-        updates_map.push(("Custom", "Url", custom_url.to_string()));
-        updates_map.push(("Custom", "EnableShortDelay", "True".to_string()));
-        updates_map.push(("Custom", "DisableSpamChecks", "True".to_string()));
+        owned_updates.push(("Custom".into(), "Url".into(), custom_url.to_string()));
+        owned_updates.push(("Custom".into(), "EnableShortDelay".into(), "True".to_string()));
+        owned_updates.push(("Custom".into(), "DisableSpamChecks".into(), "True".to_string()));
     }
 
+    if !cfg.deepl_auth_key.trim().is_empty() {
+        owned_updates.push(("DeepLLegitimate".into(), "ApiKey".into(), cfg.deepl_auth_key.trim().to_string()));
+    }
+    if !cfg.baidu_app_id.trim().is_empty() || !cfg.baidu_app_secret.trim().is_empty() {
+        owned_updates.push(("Baidu".into(), "BaiduAppId".into(), cfg.baidu_app_id.trim().to_string()));
+        owned_updates.push(("Baidu".into(), "BaiduAppSecret".into(), cfg.baidu_app_secret.trim().to_string()));
+    }
+    if !cfg.google_api_key.trim().is_empty() {
+        owned_updates.push(("GoogleLegitimate".into(), "GoogleAPIKey".into(), cfg.google_api_key.trim().to_string()));
+    }
+
+    // 合并用户在「完整 INI 编辑器」中显式改过的任意额外键值
+    for entry in &cfg.extra_ini_entries {
+        let sec = entry.section.trim();
+        let key = entry.key.trim();
+        if sec.is_empty() || key.is_empty() {
+            continue;
+        }
+        if let Some(existing_item) = owned_updates
+            .iter_mut()
+            .find(|(s, k, _)| s.eq_ignore_ascii_case(sec) && k.eq_ignore_ascii_case(key))
+        {
+            existing_item.2 = entry.value.clone();
+        } else {
+            owned_updates.push((sec.to_string(), key.to_string(), entry.value.clone()));
+        }
+    }
+
+    let updates_refs: Vec<(&str, &str, String)> = owned_updates
+        .iter()
+        .map(|(s, k, v)| (s.as_str(), k.as_str(), v.clone()))
+        .collect();
+
     let existing = fs::read_to_string(ini_path).unwrap_or_default();
-    let merged = merge_ini_content(&existing, &updates_map);
+    let merged = merge_ini_content(&existing, &updates_refs);
     fs::write(ini_path, merged).map_err(|e| format!("写入配置文件失败: {}", e))
 }
 
@@ -552,18 +680,27 @@ pub fn read_game_config(game_dir: &str) -> Result<GameIniConfig, String> {
     let raw = fs::read_to_string(&cfg_path).map_err(|e| format!("读取配置失败: {}", e))?;
 
     let mut map: HashMap<(String, String), String> = HashMap::new();
-    let mut section = String::new();
+    let mut all_entries: Vec<IniEntry> = Vec::new();
+    let mut section_orig = String::new();
+    let mut section_lower = String::new();
     for line in raw.lines() {
         let t = line.trim();
         if t.starts_with('[') && t.ends_with(']') {
-            section = t[1..t.len() - 1].trim().to_lowercase();
+            section_orig = t[1..t.len() - 1].trim().to_string();
+            section_lower = section_orig.to_lowercase();
             continue;
         }
         if !t.is_empty() && !t.starts_with(';') && !t.starts_with('#') {
             if let Some(eq) = t.find('=') {
-                let k = t[..eq].trim().to_lowercase();
+                let k_orig = t[..eq].trim().to_string();
+                let k_lower = k_orig.to_lowercase();
                 let v = t[eq + 1..].trim().to_string();
-                map.insert((section.clone(), k), v);
+                map.insert((section_lower.clone(), k_lower), v.clone());
+                all_entries.push(IniEntry {
+                    section: section_orig.clone(),
+                    key: k_orig,
+                    value: v,
+                });
             }
         }
     }
@@ -593,6 +730,26 @@ pub fn read_game_config(game_dir: &str) -> Result<GameIniConfig, String> {
         line_spacing_scale: get("Behaviour", "ResizeUILineSpacingScale", "0.85"),
         text_getter_compat: get_bool("Behaviour", "TextGetterCompatibilityMode", true),
         custom_endpoint_url: get("Custom", "Url", ""),
+        enable_batching: get_bool("Behaviour", "EnableBatching", true),
+        max_chars_per_translation: get("Behaviour", "MaxCharactersPerTranslation", "400")
+            .parse::<u32>()
+            .unwrap_or(400),
+        ignore_whitespace_in_dialogue: get_bool("Behaviour", "IgnoreWhitespaceInDialogue", true),
+        min_dialogue_chars: get("Behaviour", "MinDialogueChars", "20")
+            .parse::<u32>()
+            .unwrap_or(20),
+        reload_translations_on_file_change: get_bool("Behaviour", "ReloadTranslationsOnFileChange", true),
+        override_font: get("Behaviour", "OverrideFont", ""),
+        enable_ugui: get_bool("TextFrameworks", "EnableUGUI", true),
+        enable_ngui: get_bool("TextFrameworks", "EnableNGUI", true),
+        enable_tmp: get_bool("TextFrameworks", "EnableTextMeshPro", true),
+        enable_imgui: get_bool("TextFrameworks", "EnableIMGUI", true),
+        enable_text_mesh: get_bool("TextFrameworks", "EnableTextMesh", true),
+        deepl_auth_key: get("DeepLLegitimate", "ApiKey", ""),
+        baidu_app_id: get("Baidu", "BaiduAppId", ""),
+        baidu_app_secret: get("Baidu", "BaiduAppSecret", ""),
+        google_api_key: get("GoogleLegitimate", "GoogleAPIKey", ""),
+        all_entries,
     })
 }
 

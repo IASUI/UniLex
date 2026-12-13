@@ -1,5 +1,21 @@
 # 更新日志 (Changelog)
 
+## v1.5.0
+
+### 工作台三段式重排与独立「XUnity 参数配置」页
+- **汉化工作台全面重构**：改为「固定顶部游戏/4联状态条 + 中部均衡双栏 + 固定底部主操作栏」三段式布局，彻底消除旧版左栏大块留白与主按钮沉底需滚屏的问题；核心操作（一键部署 / 仅保存配置 / 卸载）常驻底部触手可及。
+- **新增独立「XUnity 参数配置」页（默认仅展示常用 + 逐项中文说明）**：
+  - 按「翻译速度与对话准确度」「排版防溢出与中文字体」「文本捕获框架」三大常用分组，采用 Windows 11 设置风格卡片，**每一项设置均附通俗中文说明与推荐值**；
+  - 新增 `EnableBatching`、`IgnoreWhitespaceInDialogue`、`MaxCharactersPerTranslation`、`MinDialogueChars`、`ReloadTranslationsOnFileChange`、`OverrideFont`、`EnableIMGUI` 及 UGUI/TMP/NGUI/TextMesh 开关；
+  - 按需折叠的「自定义 AI 桥接与付费接口密钥」区（CustomTranslate / DeepL / 百度 / Google API）；
+  - 底部提供默认折叠的「全部 Config.ini 键值（专家模式）」编辑器，支持关键字搜索全部 100+ 项底层键值并附内置中文说明词典，无损合并写回。
+
+### 运行库标准分发与自更新修复
+- **标准安装包自动补装运行库**：`UniLex-Setup-win-x64.exe` 安装时自动检测本机 `.NET 8 Desktop Runtime (x64)` 与 `Windows App Runtime 1.7 (x64)`，已装跳过、缺失则自动从微软官方直链下载安装。
+- **新增零依赖独立绿色版 (`UniLex-Standalone-win-x64.zip`)**：自带完整运行库解压即用，根目录依然整洁；应用自更新会自动识别当前为独立版还是精简版，分别拉取对应更新包。
+- **Rust 启动器前置体检**：无环境电脑误运行精简版时弹出清晰中文提示并支持一键打开微软官方下载。
+- **彻底修复自更新偶发「无法删除 app 目录，因为它在使用中」Bug**：显式设定替换脚本工作目录至 `cache\_update` 并增加目录占用的文件级清理兜底。
+
 ## v1.4.0
 
 ### WinUI 3 Fluent Design 视觉与可读性全面升级
