@@ -103,7 +103,13 @@ public sealed partial class MainWindow : Window
         _installRoot = ResolveInstallRoot();
         bool hasPortableMarker = File.Exists(Path.Combine(_installRoot, ".portable"));
         bool isSetupInstalled = File.Exists(Path.Combine(_installRoot, "unins000.exe"));
-        _isPortableMode = hasPortableMarker || (!isSetupInstalled && Directory.Exists(Path.Combine(_installRoot, "data")));
+        // Setup 安装版始终保持标准模式；清理旧版自更新误带入的 .portable 标记
+        if (isSetupInstalled && hasPortableMarker)
+        {
+            try { File.Delete(Path.Combine(_installRoot, ".portable")); } catch { }
+            hasPortableMarker = false;
+        }
+        _isPortableMode = !isSetupInstalled && (hasPortableMarker || Directory.Exists(Path.Combine(_installRoot, "data")));
 
         var roamingRoot = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         _storagePointerPath = _isPortableMode
@@ -2570,7 +2576,13 @@ public sealed partial class MainWindow : Window
     {
         if (!string.IsNullOrWhiteSpace(customRoot))
         {
-            var root = customRoot.Trim();
+            var root = customRoot.Trim().TrimEnd('\\', '/');
+            // 防止用户直接选择名为 data 的目录时出现 data\data 嵌套
+            if (string.Equals(Path.GetFileName(root), "data", StringComparison.OrdinalIgnoreCase))
+            {
+                var parent = Directory.GetParent(root)?.FullName ?? root;
+                return (root, Path.Combine(parent, "cache"));
+            }
             return (Path.Combine(root, "data"), Path.Combine(root, "cache"));
         }
         if (_isPortableMode)

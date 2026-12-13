@@ -74,7 +74,10 @@ internal static class SelfUpdateService
 
                 $wrapped = Join-Path $stageDir 'UniLex'
                 $sourceDir = if (Test-Path (Join-Path $wrapped 'UniLex.exe')) { $wrapped } else { $stageDir }
-                Write-UpdateLog "Syncing files from $sourceDir to $installRoot (preserving cache & data)"
+                # 绝不从更新压缩包覆写 .portable，避免 Setup 安装版自更新后误切为便携模式导致数据「失踪」
+                $srcPortable = Join-Path $sourceDir '.portable'
+                if (Test-Path $srcPortable) { Remove-Item -LiteralPath $srcPortable -Force -ErrorAction SilentlyContinue }
+                Write-UpdateLog "Syncing files from $sourceDir to $installRoot (preserving storage mode, cache & data)"
 
                 $copied = $false
                 $lastErr = $null
