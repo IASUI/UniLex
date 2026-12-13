@@ -1341,6 +1341,8 @@ public sealed partial class MainWindow : Window
             }
 
             try {
+                # 立即切换工作目录到临时目录，防止 PowerShell 自身继承并占用 app\ 目录句柄导致无法删除
+                Set-Location -LiteralPath $tempRoot
                 Write-UpdateLog "Starting UniLex self-update. PID=$pidToWait, Root=$installRoot"
                 try {
                     Wait-Process -Id $pidToWait -Timeout 20 -ErrorAction SilentlyContinue
@@ -1351,9 +1353,12 @@ public sealed partial class MainWindow : Window
                         try { $_.Path -and $_.Path.StartsWith($installRoot, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
                     }
                     if (-not $running) { break }
+                    if ($w -ge 10) {
+                        $running | Stop-Process -Force -ErrorAction SilentlyContinue
+                    }
                     Start-Sleep -Milliseconds 400
                 }
-                Start-Sleep -Milliseconds 500
+                Start-Sleep -Milliseconds 400
 
                 Write-UpdateLog "Extracting $zipFile to $stageDir"
                 if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
@@ -1371,7 +1376,12 @@ public sealed partial class MainWindow : Window
                             $dstSub = Join-Path $installRoot $sub
                             $srcSub = Join-Path $sourceDir $sub
                             if ((Test-Path $srcSub) -and (Test-Path $dstSub)) {
-                                Remove-Item -Path $dstSub -Recurse -Force
+                                try {
+                                    Remove-Item -LiteralPath $dstSub -Recurse -Force
+                                } catch {
+                                    # 若外部程序（如资源管理器）仅锁定了目录本身，退化为清空其内部旧文件
+                                    Get-ChildItem -LiteralPath $dstSub -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+                                }
                             }
                         }
                         Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installRoot -Recurse -Force
@@ -1388,9 +1398,10 @@ public sealed partial class MainWindow : Window
                 }
 
                 Write-UpdateLog "Launching updated $exeFile"
+                Set-Location -LiteralPath $installRoot
                 Start-Process -FilePath $exeFile -WorkingDirectory $installRoot
                 Start-Sleep -Milliseconds 500
-                Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
                 Write-UpdateLog "Update completed successfully."
             } catch {
                 $errMsg = $_.Exception.Message
@@ -1408,6 +1419,7 @@ public sealed partial class MainWindow : Window
         {
             FileName = "powershell.exe",
             Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+            WorkingDirectory = updateTempRoot,
             UseShellExecute = false,
             CreateNoWindow = true
         });

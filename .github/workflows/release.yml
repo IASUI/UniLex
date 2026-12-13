@@ -2,10 +2,20 @@ name: Build & Release UniLex
 
 on:
   workflow_dispatch:
+    inputs:
+      build_standalone:
+        description: '同时构建零依赖独立绿色版 (Standalone ZIP)'
+        required: false
+        default: true
+        type: boolean
   push:
     branches: [ main ]
     tags:
       - 'v*'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: write
@@ -19,11 +29,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Determine release version
+      - name: Determine release version & build mode
         id: ver
         shell: pwsh
         run: |
-          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+          $isTag = "${{ github.ref }}".StartsWith("refs/tags/v")
+          $buildStandalone = $isTag -or ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.build_standalone }}" -ne "false")
+          if ($isTag) {
             $tag = "${{ github.ref_name }}"
             $clean = $tag.TrimStart('v', 'V').Split('-')[0]
             if ($clean -match '^\d+\.\d+\.\d+$') {
@@ -37,21 +49,39 @@ jobs:
             "version=1.4.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             "tag=dev" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
+          "build_standalone=$($buildStandalone.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds (core-rs & launcher-rs)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core-rs
+            launcher-rs
+          cache-on-failure: true
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
 
-      - name: Test & Build Rust Core and Launcher
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-win-x64-${{ hashFiles('app-winui3/UniLex.csproj') }}
+          restore-keys: |
+            nuget-win-x64-
+
+      - name: Test & Build Rust Core and Launcher (Release)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           Push-Location core-rs
-          cargo test
+          # 使用 --release 跑单测，复用 Release 依赖编译产物，避免 Debug+Release 双重编译
+          cargo test --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -62,69 +92,113 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
-      - name: Publish WinUI 3 (Framework-Dependent) & Assemble Clean Layout
+      - name: Publish WinUI 3 (Framework-Dependent & Optional Standalone)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $v = "${{ steps.ver.outputs.version }}"
-          $stageRoot = "dist/UniLex"
-          $appDir = "$stageRoot/app"
-          $nativeDir = "$stageRoot/native"
-          New-Item -ItemType Directory -Path $appDir, $nativeDir -Force | Out-Null
+          $buildStandalone = "${{ steps.ver.outputs.build_standalone }}" -eq "true"
 
-          dotnet publish app-winui3/UniLex.csproj `
-            -c Release `
-            -r win-x64 `
-            -p:Platform=x64 `
-            --self-contained false `
-            -p:WindowsPackageType=None `
-            -p:WindowsAppSDKSelfContained=false `
-            -p:Version=$v `
-            -p:AssemblyVersion="$v.0" `
-            -p:FileVersion="$v.0" `
-            -o $appDir
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          function Assemble-UniLexLayout {
+            param(
+              [string]$StageRoot,
+              [bool]$IsStandalone
+            )
+            $appDir = Join-Path $StageRoot "app"
+            $nativeDir = Join-Path $StageRoot "native"
+            New-Item -ItemType Directory -Path $appDir, $nativeDir -Force | Out-Null
 
-          Copy-Item "launcher-rs/target/release/UniLex.exe" "$stageRoot/UniLex.exe" -Force
-          Copy-Item "core-rs/target/release/unilex_core.dll" "$nativeDir/unilex_core.dll" -Force
+            $scFlag = if ($IsStandalone) { "true" } else { "false" }
+            $bsFlag = if ($IsStandalone) { "false" } else { "true" }
 
-          # 清理除 zh-CN / en-US 外的冗余多语言目录
-          $keepDirs = @("zh-CN", "en-US", "Assets")
-          Get-ChildItem -Path $appDir -Directory | ForEach-Object {
-            if ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)*$' -and ($keepDirs -notcontains $_.Name)) {
-              Remove-Item $_.FullName -Recurse -Force
+            dotnet publish app-winui3/UniLex.csproj `
+              -c Release `
+              -r win-x64 `
+              -p:Platform=x64 `
+              --self-contained $scFlag `
+              -p:WindowsPackageType=None `
+              -p:WindowsAppSDKSelfContained=$scFlag `
+              -p:WindowsAppSdkBootstrapInitialize=$bsFlag `
+              -p:Version=$v `
+              -p:AssemblyVersion="$v.0" `
+              -p:FileVersion="$v.0" `
+              -o $appDir
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            Copy-Item "launcher-rs/target/release/UniLex.exe" "$StageRoot/UniLex.exe" -Force
+            Copy-Item "core-rs/target/release/unilex_core.dll" "$nativeDir/unilex_core.dll" -Force
+
+            # 清理除 zh-CN / en-US 外的冗余多语言目录
+            $keepDirs = @("zh-CN", "en-US", "Assets")
+            Get-ChildItem -Path $appDir -Directory | ForEach-Object {
+              if ($_.Name -match '^[a-z]{2,3}(-[A-Za-z0-9]+)*$' -and ($keepDirs -notcontains $_.Name)) {
+                Remove-Item $_.FullName -Recurse -Force
+              }
+            }
+            # 清理调试符号与重复 DLL
+            Get-ChildItem -Path $appDir -Filter "*.pdb" -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
+            if (Test-Path "$appDir/unilex_core.dll") { Remove-Item "$appDir/unilex_core.dll" -Force }
+
+            if (-not (Test-Path "$StageRoot/UniLex.exe")) { throw "Missing $StageRoot/UniLex.exe" }
+            if (-not (Test-Path "$appDir/UniLex.App.exe")) { throw "Missing $appDir/UniLex.App.exe" }
+            if (-not (Test-Path "$nativeDir/unilex_core.dll")) { throw "Missing $nativeDir/unilex_core.dll" }
+          }
+
+          # 1. 标准框架依赖版（复用系统 .NET 8 与 Windows App Runtime 1.7）
+          Assemble-UniLexLayout -StageRoot "dist/UniLex" -IsStandalone $false
+
+          # 2. 零依赖独立版（自带 .NET 8 与 Windows App Runtime 1.7，解压即用）
+          if ($buildStandalone) {
+            Assemble-UniLexLayout -StageRoot "dist/standalone/UniLex" -IsStandalone $true
+          }
+
+      - name: Package Portable ZIP, Standalone ZIP & Windows Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "${{ steps.ver.outputs.version }}"
+          $buildStandalone = "${{ steps.ver.outputs.build_standalone }}" -eq "true"
+          $has7z = $null -ne (Get-Command 7z -ErrorAction SilentlyContinue)
+
+          function Zip-StageFolder {
+            param([string]$ParentDir, [string]$OutZip)
+            if (Test-Path $OutZip) { Remove-Item $OutZip -Force }
+            if ($has7z) {
+              Push-Location $ParentDir
+              7z a -tzip -mx=5 -mmt=on (Join-Path $env:GITHUB_WORKSPACE $OutZip) "UniLex" | Out-Null
+              $code = $LASTEXITCODE
+              Pop-Location
+              if ($code -ne 0) { exit $code }
+            } else {
+              Compress-Archive -Path (Join-Path $ParentDir "UniLex") -DestinationPath $OutZip -CompressionLevel Optimal
             }
           }
-          # 清理调试符号与无用文件
-          Get-ChildItem -Path $appDir -Filter "*.pdb" -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
-          if (Test-Path "$appDir/unilex_core.dll") { Remove-Item "$appDir/unilex_core.dll" -Force }
 
-          if (-not (Test-Path "$stageRoot/UniLex.exe")) { throw "Missing UniLex.exe" }
-          if (-not (Test-Path "$appDir/UniLex.App.exe")) { throw "Missing app/UniLex.App.exe" }
-          if (-not (Test-Path "$nativeDir/unilex_core.dll")) { throw "Missing native/unilex_core.dll" }
+          $artifacts = @()
 
-          Write-Host "=== Final UniLex Directory Tree ==="
-          Get-ChildItem -Path $stageRoot -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+          # 1. 精简绿色压缩包（框架依赖，自带顶层 UniLex/ 目录）
+          Zip-StageFolder -ParentDir "dist" -OutZip "dist/UniLex-Portable-win-x64.zip"
+          $artifacts += "UniLex-Portable-win-x64.zip"
 
-      - name: Package Portable ZIP & Windows Setup Installer
-        shell: pwsh
-        run: |
-          $v = "${{ steps.ver.outputs.version }}"
+          # 2. 零依赖独立绿色压缩包（仅发版或手动勾选时构建）
+          if ($buildStandalone) {
+            Zip-StageFolder -ParentDir "dist/standalone" -OutZip "dist/UniLex-Standalone-win-x64.zip"
+            $artifacts += "UniLex-Standalone-win-x64.zip"
+          }
 
-          # 1. 精简绿色压缩包（自带顶层 UniLex/ 目录）
-          $zipPath = "dist/UniLex-Portable-win-x64.zip"
-          Compress-Archive -Path "dist/UniLex" -DestinationPath $zipPath -CompressionLevel Optimal
-
-          # 2. 标准 Windows 安装程序 (Inno Setup)
+          # 3. 标准 Windows 安装程序 (Inno Setup，内置运行库自动检测与按需补装)
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y
           }
           & $iscc "/DAppVersion=$v" "installer/UniLex.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "dist/UniLex-Setup-win-x64.exe")) { throw "Missing UniLex-Setup-win-x64.exe" }
+          $artifacts = @("UniLex-Setup-win-x64.exe") + $artifacts
 
-          # 3. 校验和
+          # 4. 校验和
           $lines = @()
-          foreach ($f in @("UniLex-Setup-win-x64.exe", "UniLex-Portable-win-x64.zip")) {
+          foreach ($f in $artifacts) {
             $hash = (Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower()
             $sizeMb = [math]::Round((Get-Item "dist/$f").Length / 1MB, 2)
             Write-Host "$f : $sizeMb MB ($hash)"
@@ -139,7 +213,9 @@ jobs:
           path: |
             dist/UniLex-Setup-win-x64.exe
             dist/UniLex-Portable-win-x64.zip
+            dist/UniLex-Standalone-win-x64.zip
             dist/SHA256SUMS.txt
+          if-no-files-found: ignore
 
       - name: Prepare Release Notes
         if: startsWith(github.ref, 'refs/tags/v')
@@ -168,7 +244,7 @@ jobs:
             $extracted = "### 更新内容`n`n" + ($commits -join "`n")
           }
 
-          $footer = "`n`n---`n### 下载说明`n- **标准安装版（推荐）**：``UniLex-Setup-win-x64.exe``（免管理员安装，自动创建快捷方式与卸载项）`n- **精简绿色版**：``UniLex-Portable-win-x64.zip``（解压即用，内置 ``UniLex/`` 目录）`n- **运行依赖**：Windows 10/11 x64，复用系统 .NET 8 Desktop Runtime 与 Windows App Runtime 1.7"
+          $footer = "`n`n---`n### 下载说明`n- **标准安装版（推荐）**：``UniLex-Setup-win-x64.exe``（约 9 MB，自动检测并按需在线补装 .NET 8 与 Windows App Runtime 1.7，已装则直接跳过）`n- **零依赖独立绿色版**：``UniLex-Standalone-win-x64.zip``（内置完整运行库，无需安装任何环境，解压即用）`n- **精简绿色版**：``UniLex-Portable-win-x64.zip``（约 12 MB，适合已装运行库的用户与在线增量更新）"
           Set-Content -Path $notesFile -Value ($extracted + $footer) -Encoding UTF8
 
       - name: Create GitHub Release
@@ -180,4 +256,5 @@ jobs:
           files: |
             dist/UniLex-Setup-win-x64.exe
             dist/UniLex-Portable-win-x64.zip
+            dist/UniLex-Standalone-win-x64.zip
             dist/SHA256SUMS.txt

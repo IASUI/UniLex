@@ -19,11 +19,12 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
-    <!-- 复用系统已安装的 .NET 8 Runtime 与 Windows App Runtime 1.7 -->
+    <!-- 默认复用系统已安装的 .NET 8 Runtime 与 Windows App Runtime 1.7（发布独立版时由命令行覆盖） -->
     <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
-    <WindowsAppSdkBootstrapInitialize>true</WindowsAppSdkBootstrapInitialize>
-    <SelfContained>false</SelfContained>
+    <WindowsAppSDKSelfContained Condition="'$(WindowsAppSDKSelfContained)' == ''">false</WindowsAppSDKSelfContained>
+    <WindowsAppSdkBootstrapInitialize Condition="'$(WindowsAppSDKSelfContained)' != 'true'">true</WindowsAppSdkBootstrapInitialize>
+    <WindowsAppSdkBootstrapInitialize Condition="'$(WindowsAppSDKSelfContained)' == 'true'">false</WindowsAppSdkBootstrapInitialize>
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
 
     <!-- 精简输出：仅保留中文/英文卫星资源，不输出调试符号 -->
     <SatelliteResourceLanguages>zh-CN;en-US</SatelliteResourceLanguages>

@@ -482,6 +482,55 @@ pub fn check_github_updates() -> Result<UpdateInfo, String> {
     })
 }
 
+fn is_running_standalone_build() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .map(|app_dir| {
+            app_dir.join("coreclr.dll").is_file()
+                || app_dir.join("Microsoft.ui.xaml.dll").is_file()
+        })
+        .unwrap_or(false)
+}
+
+fn select_app_update_asset<'a>(assets: &'a [GhAsset], is_standalone: bool) -> Option<&'a GhAsset> {
+    if is_standalone {
+        assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.contains("standalone") && n.contains("win-x64") && n.ends_with(".zip")
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let n = a.name.to_ascii_lowercase();
+                    n.contains("win-x64") && n.ends_with(".zip")
+                })
+            })
+            .or_else(|| assets.iter().find(|a| a.name.ends_with(".zip")))
+    } else {
+        assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.contains("portable") && n.contains("win-x64") && n.ends_with(".zip")
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let n = a.name.to_ascii_lowercase();
+                    n.contains("win-x64") && !n.contains("standalone") && n.ends_with(".zip")
+                })
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let n = a.name.to_ascii_lowercase();
+                    n.contains("win-x64") && n.ends_with(".zip")
+                })
+            })
+            .or_else(|| assets.iter().find(|a| a.name.ends_with(".zip")))
+    }
+}
+
 pub fn check_app_update(
     owner: &str,
     repo: &str,
@@ -511,11 +560,7 @@ pub fn check_app_update(
         }
     };
 
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.to_lowercase().contains("win-x64") && a.name.ends_with(".zip"))
-        .or_else(|| release.assets.iter().find(|a| a.name.ends_with(".zip")));
+    let asset = select_app_update_asset(&release.assets, is_running_standalone_build());
 
     let (asset_name, download_url) = match asset {
         Some(a) => (a.name.clone(), a.browser_download_url.clone()),
@@ -631,6 +676,32 @@ mod tests {
         assert_eq!(
             assets[0].browser_download_url,
             "https://github.com/IASUI/UniLex/releases/download/v1.2.0/UniLex-Portable-win-x64.zip"
+        );
+    }
+
+    #[test]
+    fn test_select_app_update_asset() {
+        let assets = vec![
+            GhAsset {
+                name: "UniLex-Standalone-win-x64.zip".into(),
+                browser_download_url: "https://example.com/standalone.zip".into(),
+            },
+            GhAsset {
+                name: "UniLex-Portable-win-x64.zip".into(),
+                browser_download_url: "https://example.com/portable.zip".into(),
+            },
+            GhAsset {
+                name: "UniLex-Setup-win-x64.exe".into(),
+                browser_download_url: "https://example.com/setup.exe".into(),
+            },
+        ];
+        assert_eq!(
+            select_app_update_asset(&assets, false).map(|a| a.name.as_str()),
+            Some("UniLex-Portable-win-x64.zip")
+        );
+        assert_eq!(
+            select_app_update_asset(&assets, true).map(|a| a.name.as_str()),
+            Some("UniLex-Standalone-win-x64.zip")
         );
     }
 
