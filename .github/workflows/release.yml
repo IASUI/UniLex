@@ -47,13 +47,17 @@ jobs:
       - name: Test & Build Rust Core and Launcher
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           Push-Location core-rs
           cargo test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
           Push-Location launcher-rs
           cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
       - name: Publish WinUI 3 (Framework-Dependent) & Assemble Clean Layout
@@ -76,6 +80,7 @@ jobs:
             -p:AssemblyVersion="$v.0" `
             -p:FileVersion="$v.0" `
             -o $appDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Copy-Item "launcher-rs/target/release/UniLex.exe" "$stageRoot/UniLex.exe" -Force
           Copy-Item "core-rs/target/release/unilex_core.dll" "$nativeDir/unilex_core.dll" -Force

@@ -54,7 +54,6 @@ pub fn build_api_client() -> Result<Client, String> {
     Client::builder()
         .user_agent("UniLex/1.1")
         .connect_timeout(Duration::from_secs(12))
-        .read_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(25))
         .build()
         .map_err(|e| format!("创建 HTTP API 客户端失败: {}", e))
@@ -64,7 +63,7 @@ pub fn build_download_client() -> Result<Client, String> {
     Client::builder()
         .user_agent("UniLex/1.1")
         .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| format!("创建 HTTP 下载客户端失败: {}", e))
 }
