@@ -1,0 +1,16 @@
+[package]
+name = "unilex_launcher"
+version = "1.0.1"
+edition = "2021"
+description = "Lightweight native launcher for UniLex"
+
+[[bin]]
+name = "UniLex"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

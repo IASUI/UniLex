@@ -1,5 +1,6 @@
 # Rust
 core-rs/target/
+launcher-rs/target/
 
 # .NET / WinUI 3
 app-winui3/bin/

@@ -371,9 +371,20 @@ public sealed partial class MainWindow : Window
 
     private static void LaunchSelfUpdateScript(string tempRoot, string zipPath)
     {
-        var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
-        var exePath = Process.GetCurrentProcess().MainModule?.FileName
-                      ?? Path.Combine(appDir, "UniLex.exe");
+        var baseDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+        var parentDir = Directory.GetParent(baseDir)?.FullName;
+
+        // 判断当前处于规范目录结构 (UniLex/app/UniLex.App.exe) 还是平铺调试目录
+        bool isStructuredLayout = parentDir is not null &&
+            (File.Exists(Path.Combine(parentDir, "UniLex.exe")) ||
+             Directory.Exists(Path.Combine(parentDir, "native")));
+
+        var installRoot = isStructuredLayout ? parentDir! : baseDir;
+        var exePath = isStructuredLayout && File.Exists(Path.Combine(installRoot, "UniLex.exe"))
+            ? Path.Combine(installRoot, "UniLex.exe")
+            : Process.GetCurrentProcess().MainModule?.FileName
+              ?? Path.Combine(baseDir, "UniLex.App.exe");
+
         var currentPid = Environment.ProcessId;
         var scriptPath = Path.Combine(tempRoot, "apply-update.ps1");
 
@@ -383,7 +394,7 @@ public sealed partial class MainWindow : Window
             $ErrorActionPreference = 'Stop'
             $pidToWait = {{currentPid}}
             $zipFile = '{{EscapePsSingleQuote(zipPath)}}'
-            $appDir = '{{EscapePsSingleQuote(appDir)}}'
+            $installRoot = '{{EscapePsSingleQuote(installRoot)}}'
             $exeFile = '{{EscapePsSingleQuote(exePath)}}'
             $tempRoot = '{{EscapePsSingleQuote(tempRoot)}}'
             $stageDir = Join-Path $tempRoot 'stage'
@@ -394,8 +405,11 @@ public sealed partial class MainWindow : Window
             Start-Sleep -Milliseconds 600
 
             Expand-Archive -Path $zipFile -DestinationPath $stageDir -Force
-            Copy-Item -Path (Join-Path $stageDir '*') -Destination $appDir -Recurse -Force
-            Start-Process -FilePath $exeFile -WorkingDirectory $appDir
+            $wrapped = Join-Path $stageDir 'UniLex'
+            $sourceDir = if (Test-Path (Join-Path $wrapped 'UniLex.exe')) { $wrapped } else { $stageDir }
+
+            Copy-Item -Path (Join-Path $sourceDir '*') -Destination $installRoot -Recurse -Force
+            Start-Process -FilePath $exeFile -WorkingDirectory $installRoot
             Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
             """;
 

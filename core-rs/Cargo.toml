@@ -1,6 +1,6 @@
 [package]
 name = "unilex_core"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "UniLex native Rust core for Unity game detection, BepInEx/XUnity deployment, and GitHub updates"
 

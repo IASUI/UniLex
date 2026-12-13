@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -63,6 +64,35 @@ public sealed record AppUpdateDto(
 public static partial class NativeCore
 {
     private const string DllName = "unilex_core.dll";
+
+    static NativeCore()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(NativeCore).Assembly, (libraryName, _, _) =>
+        {
+            if (!string.Equals(libraryName, DllName, StringComparison.OrdinalIgnoreCase))
+            {
+                return IntPtr.Zero;
+            }
+
+            var baseDir = AppContext.BaseDirectory;
+            string[] candidates =
+            [
+                Path.GetFullPath(Path.Combine(baseDir, "..", "native", DllName)),
+                Path.GetFullPath(Path.Combine(baseDir, "native", DllName)),
+                Path.GetFullPath(Path.Combine(baseDir, DllName))
+            ];
+
+            foreach (var candidate in candidates)
+            {
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+                {
+                    return handle;
+                }
+            }
+
+            return IntPtr.Zero;
+        });
+    }
 
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr detect_game(string dir);

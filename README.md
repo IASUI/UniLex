@@ -1,6 +1,6 @@
 # UniLex · 译典
 
-基于 **WinUI 3 (.NET 8)** 视觉层与 **Rust (`cdylib`)** 原生内核打造的 Windows 绿色免安装 Unity 游戏汉化一键部署工具。
+基于 **WinUI 3 (.NET 8)** 视觉层与 **Rust (`cdylib`)** 原生内核打造的 Windows 轻量级 Unity 游戏汉化一键部署工具。
 
 ## 核心功能
 
@@ -8,51 +8,44 @@
 - **一键部署与配置**：自动从 GitHub Releases 拉取最新版 `BepInEx`（支持 Mono BepInEx 5 与 IL2CPP BepInEx 6 预发布版）与 `XUnity.AutoTranslator`，支持自定义下载加速镜像，并以**无损合并**方式写入 `AutoTranslatorConfig.ini`（保留已有自定义设置）。
 - **安全卸载还原**：一键清理 BepInEx / XUnity / Doorstop 文件，卸载前可自动将 `BepInEx\Translation` 备份至 `UniLex_Translation_Backup`，防止误删译文。
 - **内置应用自更新**：启动自动检测本仓库最新 GitHub Release，发现新版本后一键下载校验、替换并重启应用。
-- **绿色免安装**：`WindowsPackageType=None` + `SelfContained`，解压即可运行，无需安装 MSIX 或额外运行时。
+- **复用系统共享运行时**：Framework-Dependent 模式，直接复用系统已安装的 **.NET 8 Desktop Runtime** 与 **Windows App Runtime 1.7**，告别上百 MB 冗余运行时与几十个无关多语言文件夹。
 
-## 目录结构
+## 安装/解压后的目录结构
 
 ```text
 UniLex/
-├── core-rs/                      # Rust 原生内核 (unilex_core.dll)
-│   ├── Cargo.toml
-│   └── src/
-│       ├── lib.rs                # 带 panic 防护的 C-ABI FFI 导出
-│       ├── detector.rs           # PE 架构、Mono/IL2CPP 及安装状态识别
-│       ├── github.rs             # 插件更新检测、镜像处理、UniLex 自更新
-│       └── installer.rs          # ZIP 安全解压、INI 无损合并、备份式卸载
-├── app-winui3/                   # WinUI 3 桌面界面 (UniLex.exe)
-│   ├── UniLex.csproj
-│   ├── app.manifest
-│   ├── App.xaml / App.xaml.cs
-│   ├── NativeCore.cs             # .NET 8 [LibraryImport] 桥接封装
-│   └── MainWindow.xaml / .cs     # Mica 材质现代化界面与自更新调度
-├── build-portable.ps1            # 本机一键打包脚本
-└── .github/workflows/release.yml # GitHub Actions 自动编译与发布 Release
+├── UniLex.exe                  # 轻量原生入口启动器
+├── app/                        # WinUI 3 (.NET 8) 界面程序文件（仅保留中/英资源）
+└── native/                     # Rust 原生内核
+    └── unilex_core.dll
 ```
 
 ## 快速下载与使用
 
-1. 前往 [Releases](https://github.com/IASUI/UniLex/releases) 下载最新版 `UniLex-Portable-win-x64.zip`。
-2. 解压至任意目录，双击运行 `UniLex.exe`。
-3. 选择 Unity 游戏根目录，确认自动识别结果后点击 **一键下载并配置汉化**。
-4. 进入游戏即可自动翻译（常用快捷键：`ALT+0` 面板、`ALT+T` 切换原文/译文、`ALT+R` 热重载译文）。
+### 运行环境要求（Windows 10 1809+ / Windows 11 x64）
+- [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [Windows App Runtime 1.7 (x64)](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads)（多数 Windows 11 系统已预装）
+
+### 安装方式（二选一）
+前往 [Releases](https://github.com/IASUI/UniLex/releases) 下载：
+1. **标准安装版（推荐）**：下载 `UniLex-Setup-win-x64.exe`，默认安装到 `%LocalAppData%\Programs\UniLex`（无需管理员权限），自动创建开始菜单与桌面快捷方式，并支持在系统设置中干净卸载。
+2. **精简绿色版**：下载 `UniLex-Portable-win-x64.zip`，解压得到干净的 `UniLex/` 目录，双击 `UniLex.exe` 即可运行。
+
+进入游戏后常用快捷键：`ALT+0` 控制面板 · `ALT+T` 切换原文/译文 · `ALT+R` 热重载译文。
 
 ## 自行编译
 
 ### 方式一：本机一键打包
-前提：已安装 Rust (`rustup`) 与 .NET 8 SDK（或 Visual Studio 2022）。
+前提：已安装 Rust (`rustup`) 与 .NET 8 SDK（可选安装 Inno Setup 6 自动生成安装包）。
 
 ```powershell
 .\build-portable.ps1
 ```
 
-产物位于 `dist\UniLex-Portable-win-x64.zip`。
-
 ### 方式二：GitHub Actions 自动发版
-推送新标签即可自动触发云端编译并创建正式 Release：
+推送新标签即可自动触发云端编译并发布标准安装包 + 精简绿色包：
 
 ```powershell
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.0.2
+git push origin v1.0.2
 ```
