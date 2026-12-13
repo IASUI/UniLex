@@ -1532,6 +1532,13 @@
                                                 <TextBlock Text="打开配置目录" />
                                             </StackPanel>
                                         </Button>
+                                        <Button Click="MigrateOldDir_Click"
+                                                ToolTipService.ToolTip="从旧版本或其他位置的 UniLex 目录一键导入配置、游戏库与插件缓存">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8B5;" FontSize="14" />
+                                                <TextBlock Text="迁移旧目录数据" />
+                                            </StackPanel>
+                                        </Button>
                                         <HyperlinkButton Content="GitHub 开源仓库" NavigateUri="https://github.com/IASUI/UniLex" />
                                     </StackPanel>
 

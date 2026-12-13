@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #define AppVersion "1.5.0"
 #endif
 
@@ -24,6 +24,10 @@ Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\UniLex.exe
+AppMutex=Local\UniLex_SingleInstance_8E3C6B72
+CloseApplications=force
+CloseApplicationsFilter=*.exe,*.dll
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -39,8 +43,9 @@ Name: "{autoprograms}\UniLex"; Filename: "{app}\UniLex.exe"; IconFilename: "{app
 Name: "{autodesktop}\UniLex"; Filename: "{app}\UniLex.exe"; IconFilename: "{app}\UniLex.exe"; Tasks: desktopicon
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\cache"
-Type: filesandordirs; Name: "{app}\data"
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\native"
+Type: files; Name: "{app}\.portable"
 
 [Run]
 Filename: "{app}\UniLex.exe"; Description: "{cm:LaunchProgram,UniLex}"; Flags: nowait postinstall skipifsilent
@@ -50,6 +55,84 @@ var
   DownloadPage: TDownloadWizardPage;
   NeedDotNet8: Boolean;
   NeedWinAppRuntime: Boolean;
+  PrevInstallDir: String;
+
+procedure CloseRunningUniLex();
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM UniLex.App.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM UniLex.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+end;
+
+procedure CopyDirFilesIfMissing(const SrcDir, DstDir: String);
+var
+  FindRec: TFindRec;
+  SrcPath, DstPath: String;
+begin
+  if not DirExists(SrcDir) then Exit;
+  ForceDirectories(DstDir);
+  if FindFirst(AddBackslash(SrcDir) + '*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          SrcPath := AddBackslash(SrcDir) + FindRec.Name;
+          DstPath := AddBackslash(DstDir) + FindRec.Name;
+          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          begin
+            CopyDirFilesIfMissing(SrcPath, DstPath);
+          end
+          else if not FileExists(DstPath) then
+          begin
+            FileCopy(SrcPath, DstPath, False);
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+procedure MigrateLegacyDataFrom(const SourceRoot: String);
+var
+  RoamingDir, LocalCacheDir: String;
+begin
+  if (SourceRoot = '') or (not DirExists(SourceRoot)) then Exit;
+  RoamingDir := ExpandConstant('{userappdata}\UniLex');
+  LocalCacheDir := ExpandConstant('{localappdata}\UniLex\Cache');
+  if DirExists(AddBackslash(SourceRoot) + 'data') then
+    CopyDirFilesIfMissing(AddBackslash(SourceRoot) + 'data', RoamingDir);
+  if DirExists(AddBackslash(SourceRoot) + 'cache\packages') then
+    CopyDirFilesIfMissing(AddBackslash(SourceRoot) + 'cache\packages', AddBackslash(LocalCacheDir) + 'packages');
+end;
+
+function InitializeSetup(): Boolean;
+var
+  UninstallKey: String;
+begin
+  Result := True;
+  PrevInstallDir := '';
+  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E3C6B72-7C2F-4F9A-9D55-2F8F77B0C9E1}_is1';
+  if not RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', PrevInstallDir) then
+    RegQueryStringValue(HKLM, UninstallKey, 'InstallLocation', PrevInstallDir);
+  PrevInstallDir := RemoveBackslashUnlessRoot(Trim(PrevInstallDir));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRunningUniLex();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseRunningUniLex();
+  Result := True;
+end;
 
 function DirHasPrefix(const BaseDir, Prefix: String): Boolean;
 var
@@ -231,28 +314,57 @@ begin
   end;
 end;
 
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  AppDir: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+    if (PrevInstallDir <> '') and (CompareText(PrevInstallDir, AppDir) <> 0) then
+      MigrateLegacyDataFrom(PrevInstallDir);
+    MigrateLegacyDataFrom(AppDir);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   RoamingDir: String;
   LocalDir: String;
+  AppDir: String;
 begin
-  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
+  if CurUninstallStep = usUninstall then
   begin
-    RoamingDir := ExpandConstant('{userappdata}\UniLex');
-    LocalDir := ExpandConstant('{localappdata}\UniLex');
-    if DirExists(RoamingDir) or DirExists(LocalDir) then
+    CloseRunningUniLex();
+  end
+  else if CurUninstallStep = usPostUninstall then
+  begin
+    AppDir := ExpandConstant('{app}');
+    if DirExists(AddBackslash(AppDir) + 'app') then DelTree(AddBackslash(AppDir) + 'app', True, True, True);
+    if DirExists(AddBackslash(AppDir) + 'native') then DelTree(AddBackslash(AppDir) + 'native', True, True, True);
+
+    if not UninstallSilent then
     begin
-      if MsgBox(
-        'Do you also want to completely remove all UniLex user settings, game library history, and local plugin cache?' + #13#10#13#10 +
-        '• Yes: Permanently delete all data (zero leftover files on system drive)' + #13#10 +
-        '• No (Default): Keep settings so reinstalling to another folder preserves your config',
-        mbConfirmation,
-        MB_YESNO or MB_DEFBUTTON2
-      ) = IDYES then
+      RoamingDir := ExpandConstant('{userappdata}\UniLex');
+      LocalDir := ExpandConstant('{localappdata}\UniLex');
+      if DirExists(RoamingDir) or DirExists(LocalDir) or DirExists(AddBackslash(AppDir) + 'data') or DirExists(AddBackslash(AppDir) + 'cache') then
       begin
-        if DirExists(RoamingDir) then DelTree(RoamingDir, True, True, True);
-        if DirExists(LocalDir) then DelTree(LocalDir, True, True, True);
+        if MsgBox(
+          '是否同时彻底删除 UniLex 的全部用户配置、游戏库记录与本地插件缓存？' + #13#10#13#10 +
+          '• 是(Y)：彻底清理全部数据与缓存（零残留）' + #13#10 +
+          '• 否(N，默认)：保留用户配置，方便今后换目录重装自动延续',
+          mbConfirmation,
+          MB_YESNO or MB_DEFBUTTON2
+        ) = IDYES then
+        begin
+          if DirExists(RoamingDir) then DelTree(RoamingDir, True, True, True);
+          if DirExists(LocalDir) then DelTree(LocalDir, True, True, True);
+          if DirExists(AddBackslash(AppDir) + 'data') then DelTree(AddBackslash(AppDir) + 'data', True, True, True);
+          if DirExists(AddBackslash(AppDir) + 'cache') then DelTree(AddBackslash(AppDir) + 'cache', True, True, True);
+        end;
       end;
     end;
+
+    RemoveDir(AppDir);
   end;
 end;

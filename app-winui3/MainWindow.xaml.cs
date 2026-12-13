@@ -117,7 +117,7 @@ public sealed partial class MainWindow : Window
             var localRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             _dataDir = Path.Combine(roamingRoot, "UniLex");
             _cacheDir = Path.Combine(localRoot, "UniLex", "Cache");
-            MigrateLegacyInstallDataIfNeeded(_installRoot, _dataDir);
+            MigrateLegacyInstallDataIfNeeded(_installRoot, _dataDir, _cacheDir);
         }
 
         _store = new LocalStoreService(_dataDir);
@@ -2438,24 +2438,81 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void MigrateLegacyInstallDataIfNeeded(string installRoot, string targetDataDir)
+    private static int MigrateLegacyInstallDataIfNeeded(string sourceRoot, string targetDataDir, string targetCacheDir, bool overwrite = false)
     {
+        int copied = 0;
         try
         {
-            var legacyData = Path.Combine(installRoot, "data");
-            if (!Directory.Exists(legacyData)) return;
-            Directory.CreateDirectory(targetDataDir);
-            foreach (var file in new[] { "settings.json", "games.json" })
+            var legacyData = Path.Combine(sourceRoot, "data");
+            if (Directory.Exists(legacyData))
             {
-                var src = Path.Combine(legacyData, file);
-                var dst = Path.Combine(targetDataDir, file);
-                if (File.Exists(src) && !File.Exists(dst))
+                Directory.CreateDirectory(targetDataDir);
+                foreach (var file in new[] { "settings.json", "games.json" })
                 {
-                    File.Copy(src, dst, overwrite: false);
+                    var src = Path.Combine(legacyData, file);
+                    var dst = Path.Combine(targetDataDir, file);
+                    if (File.Exists(src) && (overwrite || !File.Exists(dst)))
+                    {
+                        File.Copy(src, dst, overwrite: overwrite);
+                        copied++;
+                    }
+                }
+            }
+
+            var legacyPkgs = Path.Combine(sourceRoot, "cache", "packages");
+            if (Directory.Exists(legacyPkgs))
+            {
+                var dstPkgs = Path.Combine(targetCacheDir, "packages");
+                Directory.CreateDirectory(dstPkgs);
+                foreach (var src in Directory.EnumerateFiles(legacyPkgs))
+                {
+                    var dst = Path.Combine(dstPkgs, Path.GetFileName(src));
+                    if (overwrite || !File.Exists(dst))
+                    {
+                        File.Copy(src, dst, overwrite: overwrite);
+                        copied++;
+                    }
                 }
             }
         }
         catch { }
+        return copied;
+    }
+
+    private async void MigrateOldDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+
+            int count = MigrateLegacyInstallDataIfNeeded(folder.Path, _dataDir, _cacheDir, overwrite: true);
+            if (count > 0)
+            {
+                _isInitializing = true;
+                LoadLocalState();
+                ApplyThemeFromSettings();
+                ApplyConfigScopeVisuals();
+                UpdateConfigPageHeader();
+                RenderAllIniEntries(IniSearchBox?.Text ?? "");
+                UpdateAdvancedSummary();
+                _isInitializing = false;
+                RenderGamesHistory();
+                await RefreshCacheInfoAsync();
+                AppUpdateStatusText.Text = $"已从 {folder.Path} 成功迁移 {count} 个配置/缓存文件并立即生效！";
+            }
+            else
+            {
+                AppUpdateStatusText.Text = $"在 {folder.Path} 未找到可迁移的 data 或 cache\\packages 数据。";
+            }
+        }
+        catch (Exception ex)
+        {
+            AppUpdateStatusText.Text = $"迁移失败：{ex.Message}";
+        }
     }
 
     private void OpenAppRoot_Click(object sender, RoutedEventArgs e) => OpenInExplorer(_installRoot);
