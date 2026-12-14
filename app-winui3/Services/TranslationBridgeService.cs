@@ -25,36 +25,25 @@ internal sealed record BridgeStats(
 );
 
 /// <summary>
-/// UniLex 内置本地翻译网关（适配 XUnity.AutoTranslator CustomTranslate）：
-/// 1. FreeFast 模式：Edge/Bing 匿名高速通道 + Google gtx 双免费源轮询、自适应防封冷却与内存去重缓存；
-/// 2. LocalLlm 模式：对接本机 llama-server（Sakura-1.5B / Qwen2.5 等 GGUF 模型）；
-/// 3. ExternalOpenAi 模式：对接任意外部 Ollama / LM Studio / OpenAI 兼容接口。
+/// UniLex 本地模型协议适配服务（仅负责将 XUnity CustomTranslate GET 请求转发给本机 llama-server、
+/// 外部 Ollama / LM Studio / OpenAI 兼容服务或本机 Sugoi Translator，不包含免费网页爬虫池）。
 /// </summary>
 internal sealed class TranslationBridgeService : IDisposable
 {
     private readonly HttpClient _http;
     private readonly ConcurrentDictionary<string, string> _memCache = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _rateLock = new(1, 1);
-    private readonly SemaphoreSlim _concurrencyGate = new(3, 3);
+    private readonly SemaphoreSlim _concurrencyGate = new(2, 2);
 
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
 
-    private string _mode = "FreeFast";
+    private string _mode = "LocalLlm";
     private int _port = 18765;
-    private int _minIntervalMs = 180;
     private string _llmEndpoint = "http://127.0.0.1:18766/v1/chat/completions";
     private string _llmModel = "local-model";
     private string _llmApiKey = "";
     private bool _isSakuraPrompt = true;
-
-    private DateTime _lastFreeReqUtc = DateTime.MinValue;
-    private DateTime _edgeCooldownUntilUtc = DateTime.MinValue;
-    private DateTime _googleCooldownUntilUtc = DateTime.MinValue;
-    private string? _edgeToken;
-    private DateTime _edgeTokenExpiresUtc = DateTime.MinValue;
-    private int _rrCounter;
 
     private long _totalRequests;
     private long _cacheHits;
@@ -70,14 +59,13 @@ internal sealed class TranslationBridgeService : IDisposable
     {
         var handler = new HttpClientHandler
         {
-            UseProxy = true,
+            UseProxy = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
         };
         _http = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(25)
+            Timeout = TimeSpan.FromSeconds(45)
         };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/131.0.0.0");
     }
 
     public bool IsRunning => _listener is { IsListening: true };
@@ -86,15 +74,13 @@ internal sealed class TranslationBridgeService : IDisposable
     public void Configure(
         string mode,
         int port,
-        int minIntervalMs,
         string llmBaseUrl,
         string llmModel,
         string llmApiKey,
         bool isSakuraPrompt)
     {
-        _mode = string.IsNullOrWhiteSpace(mode) ? "FreeFast" : mode;
+        _mode = string.IsNullOrWhiteSpace(mode) ? "LocalLlm" : mode;
         _port = Math.Clamp(port, 1024, 65535);
-        _minIntervalMs = Math.Clamp(minIntervalMs, 50, 3000);
 
         var b = (llmBaseUrl ?? "").Trim().TrimEnd('/');
         if (_mode == "SugoiLocal")
@@ -214,7 +200,6 @@ internal sealed class TranslationBridgeService : IDisposable
                 return;
             }
 
-            // 必须按 UTF-8 手动解码 Query，避免 HttpListener.QueryString 默认 Latin-1 导致日文/中文乱码
             var qs = ParseQueryUtf8(req.Url?.Query);
             var from = qs.TryGetValue("from", out var fVal) && !string.IsNullOrWhiteSpace(fVal) ? fVal : "ja";
             var to = qs.TryGetValue("to", out var tVal) && !string.IsNullOrWhiteSpace(tVal) ? tVal : "zh-CN";
@@ -254,7 +239,7 @@ internal sealed class TranslationBridgeService : IDisposable
     public async Task<string> TranslateAsync(string text, string from, string to, CancellationToken ct = default)
     {
         Interlocked.Increment(ref _totalRequests);
-        var cacheKey = $"{_mode}|{from}|{to}|{text}";
+        var cacheKey = $"{_mode}|{_llmModel}|{from}|{to}|{text}";
         if (_memCache.TryGetValue(cacheKey, out var cached))
         {
             Interlocked.Increment(ref _cacheHits);
@@ -266,13 +251,9 @@ internal sealed class TranslationBridgeService : IDisposable
         await _concurrencyGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            string result = _mode switch
-            {
-                "LocalLlm" => await TranslateViaOpenAiAsync(text, from, to, ct).ConfigureAwait(false),
-                "ExternalOpenAi" => await TranslateViaOpenAiAsync(text, from, to, ct).ConfigureAwait(false),
-                "SugoiLocal" => await TranslateViaSugoiAsync(text, ct).ConfigureAwait(false),
-                _ => await TranslateViaFreeFastPoolAsync(text, from, to, ct).ConfigureAwait(false)
-            };
+            string result = _mode == "SugoiLocal"
+                ? await TranslateViaSugoiAsync(text, ct).ConfigureAwait(false)
+                : await TranslateViaOpenAiAsync(text, from, to, ct).ConfigureAwait(false);
 
             sw.Stop();
             Interlocked.Add(ref _totalLatencyMs, sw.ElapsedMilliseconds);
@@ -293,149 +274,6 @@ internal sealed class TranslationBridgeService : IDisposable
         {
             _concurrencyGate.Release();
         }
-    }
-
-    private async Task WaitFreeRateLimitAsync(CancellationToken ct)
-    {
-        await _rateLock.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var elapsed = (DateTime.UtcNow - _lastFreeReqUtc).TotalMilliseconds;
-            var waitMs = _minIntervalMs - elapsed;
-            if (waitMs > 5)
-            {
-                await Task.Delay((int)waitMs, ct).ConfigureAwait(false);
-            }
-            _lastFreeReqUtc = DateTime.UtcNow;
-        }
-        finally
-        {
-            _rateLock.Release();
-        }
-    }
-
-    private async Task<string> TranslateViaFreeFastPoolAsync(string text, string from, string to, CancellationToken ct)
-    {
-        await WaitFreeRateLimitAsync(ct).ConfigureAwait(false);
-
-        var now = DateTime.UtcNow;
-        bool edgeReady = now >= _edgeCooldownUntilUtc;
-        bool googleReady = now >= _googleCooldownUntilUtc;
-
-        int slot = Interlocked.Increment(ref _rrCounter) & 1;
-        bool tryEdgeFirst = (slot == 0 && edgeReady) || (!googleReady && edgeReady);
-
-        Exception? firstErr = null;
-        if (tryEdgeFirst)
-        {
-            try
-            {
-                var r = await TranslateViaEdgeAsync(text, from, to, ct).ConfigureAwait(false);
-                _lastProvider = "Edge/Bing 高速免费池";
-                return r;
-            }
-            catch (Exception ex)
-            {
-                firstErr = ex;
-                if (ex.Message.Contains("429", StringComparison.Ordinal))
-                    _edgeCooldownUntilUtc = DateTime.UtcNow.AddSeconds(30);
-            }
-
-            var fallback = await TranslateViaGoogleGtxAsync(text, from, to, ct).ConfigureAwait(false);
-            _lastProvider = "Google gtx 备用高速池";
-            return fallback;
-        }
-        else
-        {
-            try
-            {
-                var r = await TranslateViaGoogleGtxAsync(text, from, to, ct).ConfigureAwait(false);
-                _lastProvider = "Google gtx 高速免费池";
-                return r;
-            }
-            catch (Exception ex)
-            {
-                firstErr = ex;
-                if (ex.Message.Contains("429", StringComparison.Ordinal))
-                    _googleCooldownUntilUtc = DateTime.UtcNow.AddSeconds(30);
-            }
-
-            try
-            {
-                var fallback = await TranslateViaEdgeAsync(text, from, to, ct).ConfigureAwait(false);
-                _lastProvider = "Edge/Bing 备用高速池";
-                return fallback;
-            }
-            catch (Exception ex2)
-            {
-                throw new InvalidOperationException($"免费源均暂时不可用（Google: {firstErr?.Message}; Edge: {ex2.Message}）");
-            }
-        }
-    }
-
-    private async Task<string> GetEdgeAuthTokenAsync(CancellationToken ct)
-    {
-        if (!string.IsNullOrEmpty(_edgeToken) && DateTime.UtcNow < _edgeTokenExpiresUtc)
-            return _edgeToken;
-
-        using var resp = await _http.GetAsync("https://edge.microsoft.com/translate/auth", ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-        var token = (await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).Trim();
-        _edgeToken = token;
-        _edgeTokenExpiresUtc = DateTime.UtcNow.AddMinutes(7);
-        return token;
-    }
-
-    private async Task<string> TranslateViaEdgeAsync(string text, string from, string to, CancellationToken ct)
-    {
-        var token = await GetEdgeAuthTokenAsync(ct).ConfigureAwait(false);
-        var toCode = to.Equals("zh-CN", StringComparison.OrdinalIgnoreCase) ? "zh-Hans"
-            : to.Equals("zh-TW", StringComparison.OrdinalIgnoreCase) ? "zh-Hant" : to;
-        var fromParam = string.IsNullOrWhiteSpace(from) || from.Equals("auto", StringComparison.OrdinalIgnoreCase)
-            ? "" : $"&from={Uri.EscapeDataString(from)}";
-
-        var url = $"https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0{fromParam}&to={Uri.EscapeDataString(toCode)}";
-        using var req = new HttpRequestMessage(HttpMethod.Post, url);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        var payload = JsonSerializer.Serialize(new[] { new { Text = text } });
-        req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        if ((int)resp.StatusCode == 401)
-        {
-            _edgeToken = null;
-            throw new HttpRequestException("Edge token expired (401)");
-        }
-        if ((int)resp.StatusCode == 429)
-            throw new HttpRequestException("Edge rate limited (429)");
-        resp.EnsureSuccessStatusCode();
-
-        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(body);
-        var translated = doc.RootElement[0].GetProperty("translations")[0].GetProperty("text").GetString();
-        return translated ?? text;
-    }
-
-    private async Task<string> TranslateViaGoogleGtxAsync(string text, string from, string to, CancellationToken ct)
-    {
-        var sl = string.IsNullOrWhiteSpace(from) ? "auto" : from;
-        var tl = string.IsNullOrWhiteSpace(to) ? "zh-CN" : to;
-        var url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={Uri.EscapeDataString(sl)}&tl={Uri.EscapeDataString(tl)}&dt=t&q={Uri.EscapeDataString(text)}";
-
-        using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
-        if ((int)resp.StatusCode == 429)
-            throw new HttpRequestException("Google gtx rate limited (429)");
-        resp.EnsureSuccessStatusCode();
-
-        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(body);
-        var sb = new StringBuilder();
-        foreach (var seg in doc.RootElement[0].EnumerateArray())
-        {
-            var part = seg[0].GetString();
-            if (!string.IsNullOrEmpty(part)) sb.Append(part);
-        }
-        return sb.Length > 0 ? sb.ToString() : text;
     }
 
     private async Task<string> TranslateViaOpenAiAsync(string text, string from, string to, CancellationToken ct)
@@ -501,7 +339,6 @@ internal sealed class TranslationBridgeService : IDisposable
         resp.EnsureSuccessStatusCode();
         var raw = (await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).Trim();
 
-        // Sugoi 本地服务通常返回 JSON 字符串（如 "Good morning"）或纯文本
         if (raw.StartsWith('"') && raw.EndsWith('"'))
         {
             try
@@ -511,7 +348,7 @@ internal sealed class TranslationBridgeService : IDisposable
             }
             catch { }
         }
-        _lastProvider = "Sugoi Translator 本地桥";
+        _lastProvider = "Sugoi Translator 本地服务";
         return raw;
     }
 
@@ -519,7 +356,6 @@ internal sealed class TranslationBridgeService : IDisposable
     {
         Stop();
         _http.Dispose();
-        _rateLock.Dispose();
         _concurrencyGate.Dispose();
     }
 }

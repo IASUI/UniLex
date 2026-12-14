@@ -752,7 +752,7 @@ public sealed partial class MainWindow : Window
             if (c.Endpoint.Equals("CustomTranslate", StringComparison.OrdinalIgnoreCase)
                 && c.CustomEndpointUrl.Contains($"127.0.0.1:{_settings.BridgePort}", StringComparison.OrdinalIgnoreCase))
             {
-                SelectComboValue(EndpointBox, "UniLexBridge (内置高速网关)");
+                SelectComboValue(EndpointBox, "LocalAI (本地离线模型)");
             }
             else
             {
@@ -1438,7 +1438,8 @@ public sealed partial class MainWindow : Window
         };
 
         var rawEndpoint = EndpointBox.SelectedItem?.ToString() ?? "GoogleTranslateV2";
-        bool useBuiltInBridge = rawEndpoint.StartsWith("UniLexBridge", StringComparison.OrdinalIgnoreCase);
+        bool useBuiltInBridge = rawEndpoint.StartsWith("LocalAI", StringComparison.OrdinalIgnoreCase)
+            || rawEndpoint.StartsWith("UniLexBridge", StringComparison.OrdinalIgnoreCase);
         var effectiveEndpoint = useBuiltInBridge ? "CustomTranslate" : rawEndpoint;
         var effectiveCustomUrl = useBuiltInBridge
             ? $"http://127.0.0.1:{_settings.BridgePort}/translate"
@@ -2195,7 +2196,8 @@ public sealed partial class MainWindow : Window
         };
         UpdateChannelBox.SelectedIndex = string.Equals(_settings.UpdateChannel, "Beta", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 
-        if (BridgeIntervalBox is not null) BridgeIntervalBox.Value = _settings.BridgeMinIntervalMs;
+        if (string.Equals(_settings.BridgeMode, "FreeFast", StringComparison.OrdinalIgnoreCase))
+            _settings.BridgeMode = "LocalLlm";
         if (BridgeHfMirrorBox is not null) BridgeHfMirrorBox.Text = _settings.HfMirrorPrefix;
         if (BridgeExtUrlBox is not null) BridgeExtUrlBox.Text = _settings.ExternalApiBaseUrl;
         if (BridgeExtModelBox is not null) BridgeExtModelBox.Text = _settings.ExternalApiModel;
@@ -2583,9 +2585,10 @@ public sealed partial class MainWindow : Window
         var fullPath = Path.Combine(_lastGameInfo.GameDir, target);
         if (!File.Exists(fullPath)) return;
 
-        // 若当前游戏使用内置 UniLexBridge，按设置在启动游戏前自动拉起网关与所选本地模型
+        // 若当前游戏使用本地离线模型服务，按设置在启动游戏前自动拉起服务与所选本地模型
         var selectedEp = EndpointBox.SelectedItem?.ToString() ?? "";
-        bool usesBridge = selectedEp.StartsWith("UniLexBridge", StringComparison.OrdinalIgnoreCase)
+        bool usesBridge = selectedEp.StartsWith("LocalAI", StringComparison.OrdinalIgnoreCase)
+            || selectedEp.StartsWith("UniLexBridge", StringComparison.OrdinalIgnoreCase)
             || (selectedEp.Equals("CustomTranslate", StringComparison.OrdinalIgnoreCase)
                 && (CfgCustomUrlBox?.Text?.Contains($"127.0.0.1:{_settings.BridgePort}", StringComparison.OrdinalIgnoreCase) == true));
         if (usesBridge && _settings.AutoStartLocalModelOnLaunch)
@@ -2613,7 +2616,7 @@ public sealed partial class MainWindow : Window
     private void ConfigureBridgeFromSettings()
     {
         var spec = LocalAiModelService.GetSpec(_settings.SelectedLocalModelId);
-        var mode = _settings.BridgeMode;
+        var mode = string.Equals(_settings.BridgeMode, "FreeFast", StringComparison.OrdinalIgnoreCase) ? "LocalLlm" : _settings.BridgeMode;
         bool isSugoi = mode == "SugoiLocal"
             || (mode == "ExternalOpenAi" && (_settings.ExternalApiBaseUrl?.Contains(":14366", StringComparison.Ordinal) == true));
         var effectiveMode = isSugoi ? "SugoiLocal" : mode;
@@ -2626,7 +2629,7 @@ public sealed partial class MainWindow : Window
             ? spec.IsSakuraPrompt
             : (_settings.ExternalApiModel?.Contains("sakura", StringComparison.OrdinalIgnoreCase) == true);
 
-        _bridge.Configure(effectiveMode, _settings.BridgePort, _settings.BridgeMinIntervalMs, llmBase, llmModel, llmKey, isSakura);
+        _bridge.Configure(effectiveMode, _settings.BridgePort, llmBase, llmModel, llmKey, isSakura);
     }
 
     private void OnBridgeStatsChanged(BridgeStats stats)
@@ -2643,22 +2646,22 @@ public sealed partial class MainWindow : Window
         {
             var modeLabel = stats.Mode switch
             {
-                "LocalLlm" => $"本地 AI · {LocalAiModelService.GetSpec(_settings.SelectedLocalModelId).DisplayName}",
+                "SugoiLocal" => "Sugoi Translator 本地服务",
                 "ExternalOpenAi" => $"外部 API · {_settings.ExternalApiModel}",
-                _ => "免费高速防封池"
+                _ => $"本地 AI · {LocalAiModelService.GetSpec(_settings.SelectedLocalModelId).DisplayName}"
             };
-            BridgeStatusTitleText.Text = $"本地翻译网关：运行中（{modeLabel}）";
+            BridgeStatusTitleText.Text = $"本地模型服务：运行中（{modeLabel}）";
             BridgeStatusBadge.Background = new SolidColorBrush(Color.FromArgb(36, 16, 185, 129));
             BridgeStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 52, 211, 153));
-            BridgeToggleBtnText.Text = "停止网关";
+            BridgeToggleBtnText.Text = "停止服务";
             BridgeToggleIcon.Glyph = "\uE71A";
         }
         else
         {
-            BridgeStatusTitleText.Text = "本地翻译网关：已停止";
+            BridgeStatusTitleText.Text = "本地模型服务：已停止";
             BridgeStatusBadge.Background = new SolidColorBrush(Color.FromArgb(36, 100, 116, 139));
             BridgeStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 148, 163, 184));
-            BridgeToggleBtnText.Text = "启动网关";
+            BridgeToggleBtnText.Text = "启动服务";
             BridgeToggleIcon.Glyph = "\uE768";
         }
 
@@ -2684,7 +2687,7 @@ public sealed partial class MainWindow : Window
         BridgeExtModelBox.Text = "";
         BridgeExtKeyBox.Text = "";
         SetBridgeMode("ExternalOpenAi");
-        ShowBridgeTestMessage("已切至 Sugoi Translator 原生协议预设（http://127.0.0.1:14366），请确保本机已启动 Sugoi 翻译服务后点「测试翻译」。");
+        ShowBridgeTestMessage("已切至 Sugoi Translator 原生协议预设（http://127.0.0.1:14366，仅支持日→英），请确保本机已启动 Sugoi 后点「测试翻译」。");
     }
 
     private void BridgePresetOllama_Click(object sender, RoutedEventArgs e)
@@ -2707,22 +2710,19 @@ public sealed partial class MainWindow : Window
 
     private void ApplyBridgeModeVisuals()
     {
-        if (BridgeModeFreeBtn is null || BridgePanelFreeFast is null) return;
+        if (BridgeModeLocalBtn is null || BridgePanelLocalLlm is null) return;
         var accent = (Style)Application.Current.Resources["AccentButtonStyle"];
         var def = (Style)Application.Current.Resources["DefaultButtonStyle"];
 
-        var mode = _settings.BridgeMode;
-        BridgeModeFreeBtn.Style = mode == "FreeFast" ? accent : def;
-        BridgeModeLocalBtn.Style = mode == "LocalLlm" ? accent : def;
-        BridgeModeExtBtn.Style = mode == "ExternalOpenAi" ? accent : def;
+        bool isLocal = _settings.BridgeMode != "ExternalOpenAi" && _settings.BridgeMode != "SugoiLocal";
+        BridgeModeLocalBtn.Style = isLocal ? accent : def;
+        BridgeModeExtBtn.Style = !isLocal ? accent : def;
 
-        BridgePanelFreeFast.Visibility = mode == "FreeFast" ? Visibility.Visible : Visibility.Collapsed;
-        BridgePanelLocalLlm.Visibility = mode == "LocalLlm" ? Visibility.Visible : Visibility.Collapsed;
-        BridgePanelExternal.Visibility = mode == "ExternalOpenAi" ? Visibility.Visible : Visibility.Collapsed;
+        BridgePanelLocalLlm.Visibility = isLocal ? Visibility.Visible : Visibility.Collapsed;
+        BridgePanelExternal.Visibility = !isLocal ? Visibility.Visible : Visibility.Collapsed;
         UpdateBridgeStatusUi(_bridge.GetStats());
     }
 
-    private void BridgeModeFree_Click(object sender, RoutedEventArgs e) => SetBridgeMode("FreeFast");
     private void BridgeModeLocal_Click(object sender, RoutedEventArgs e) => SetBridgeMode("LocalLlm");
     private void BridgeModeExt_Click(object sender, RoutedEventArgs e) => SetBridgeMode("ExternalOpenAi");
 
@@ -2733,14 +2733,6 @@ public sealed partial class MainWindow : Window
         ConfigureBridgeFromSettings();
         ApplyBridgeModeVisuals();
         RenderLocalModelsList();
-    }
-
-    private void BridgeIntervalBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
-    {
-        if (_isInitializing || double.IsNaN(sender.Value)) return;
-        _settings.BridgeMinIntervalMs = Math.Clamp((int)Math.Round(sender.Value), 50, 2000);
-        SaveSettings();
-        ConfigureBridgeFromSettings();
     }
 
     private void BridgeSettingsInput_Changed(object sender, TextChangedEventArgs e)
@@ -2847,18 +2839,18 @@ public sealed partial class MainWindow : Window
 
     private async void BridgeApplyToGame_Click(object sender, RoutedEventArgs e)
     {
-        SelectComboValue(EndpointBox, "UniLexBridge (内置高速网关)");
+        SelectComboValue(EndpointBox, "LocalAI (本地离线模型)");
         CfgCustomUrlBox.Text = $"http://127.0.0.1:{_settings.BridgePort}/translate";
         await EnsureBridgeStartedAsync(startLocalModelIfConfigured: true);
 
         if (_lastGameInfo is not null)
         {
             await SaveToCurrentGameIniAsync();
-            ShowBridgeTestMessage($"已将「UniLexBridge」写入当前游戏 Config.ini（已自动开启低延迟），切回游戏按 ALT+R 立即生效！");
+            ShowBridgeTestMessage($"已将「LocalAI (本地离线模型)」写入当前游戏 Config.ini（已自动开启低延迟），切回游戏按 ALT+R 立即生效！");
         }
         else
         {
-            ShowBridgeTestMessage("已将工作台默认翻译引擎设为「UniLexBridge (内置高速网关)」，去工作台选择游戏部署或保存即可。");
+            ShowBridgeTestMessage("已将工作台默认翻译引擎设为「LocalAI (本地离线模型)」，去工作台选择游戏部署或保存即可。");
         }
     }
 

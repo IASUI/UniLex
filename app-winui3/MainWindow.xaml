@@ -53,9 +53,9 @@
                         <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE9E9;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavBridgeItem" Tag="bridge" Content="本地翻译引擎">
+                <NavigationViewItem x:Name="NavBridgeItem" Tag="bridge" Content="本地离线模型">
                     <NavigationViewItem.Icon>
-                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE945;" />
+                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE950;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavCacheItem" Tag="cache" Content="缓存与游戏库">
@@ -369,7 +369,7 @@
                                                     </StackPanel>
                                                 </ComboBox.Header>
                                                 <x:String>GoogleTranslateV2</x:String>
-                                                <x:String>UniLexBridge (内置高速网关)</x:String>
+                                                <x:String>LocalAI (本地离线模型)</x:String>
                                                 <x:String>GoogleTranslateCompat</x:String>
                                                 <x:String>BingTranslate</x:String>
                                                 <x:String>DeepLTranslate</x:String>
@@ -1252,7 +1252,7 @@
                     </Border>
                 </Grid>
 
-                <!-- ==================== 页面 3：本地翻译引擎（内置免费高速桥 + 多本地 AI 模型一键部署） ==================== -->
+                <!-- ==================== 页面 3：本地离线模型（多模型一键部署/移除 + 外部/Sugoi 接入） ==================== -->
                 <ScrollViewer x:Name="BridgePage"
                               Grid.Row="2"
                               Padding="24,16,24,24"
@@ -1262,12 +1262,12 @@
                               Visibility="Collapsed">
                     <StackPanel Spacing="14" HorizontalAlignment="Stretch">
                         <StackPanel Spacing="2">
-                            <TextBlock Text="本地翻译引擎" Style="{ThemeResource TitleTextBlockStyle}" FontSize="24" />
-                            <TextBlock Text="通过内置本地网关对接 XUnity CustomTranslate，解除免费接口 1～2 秒硬限速，支持免费高速防封池与多款离线 AI 模型一键部署"
+                            <TextBlock Text="本地离线模型" Style="{ThemeResource TitleTextBlockStyle}" FontSize="24" />
+                            <TextBlock Text="支持多款超低占用离线 AI 模型一键部署/移除与自动启停（Sakura-1.5B / Qwen2.5），亦支持接入本机已有的 Ollama、LM Studio 或 Sugoi Translator"
                                        Style="{ThemeResource CaptionTextBlockStyle}" Opacity="0.7" TextWrapping="Wrap" />
                         </StackPanel>
 
-                        <!-- 网关实时状态与控制卡 -->
+                        <!-- 本地服务实时状态与控制卡 -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="16">
@@ -1279,11 +1279,11 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Border x:Name="BridgeStatusBadge" Width="40" Height="40" CornerRadius="8" Background="#2464748B" VerticalAlignment="Center">
-                                        <FontIcon x:Name="BridgeStatusIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE945;" FontSize="18" Foreground="#94A3B8" />
+                                        <FontIcon x:Name="BridgeStatusIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE950;" FontSize="18" Foreground="#94A3B8" />
                                     </Border>
                                     <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <TextBlock x:Name="BridgeStatusTitleText" Text="本地翻译网关：已停止" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="BridgeStatusTitleText" Text="本地模型服务：已停止" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
                                             <Border Background="#203B82F6" CornerRadius="10" Padding="8,1" VerticalAlignment="Center">
                                                 <TextBlock x:Name="BridgeUrlPillText" Text="http://127.0.0.1:18765/translate" FontSize="11" Foreground="#60A5FA" />
                                             </Border>
@@ -1295,19 +1295,19 @@
                                         <Button x:Name="BridgeToggleBtn" Style="{ThemeResource AccentButtonStyle}" Padding="14,7" Click="BridgeToggle_Click">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <FontIcon x:Name="BridgeToggleIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE768;" FontSize="13" />
-                                                <TextBlock x:Name="BridgeToggleBtnText" Text="启动网关" FontWeight="SemiBold" />
+                                                <TextBlock x:Name="BridgeToggleBtnText" Text="启动服务" FontWeight="SemiBold" />
                                             </StackPanel>
                                         </Button>
                                         <Button x:Name="BridgeTestBtn" Content="测试翻译" Padding="12,7" Click="BridgeTest_Click" />
                                         <Button x:Name="BridgeApplyGameBtn" Content="应用到当前游戏" Padding="12,7" Click="BridgeApplyToGame_Click"
-                                                ToolTipService.ToolTip="将当前游戏的翻译引擎设为 UniLexBridge（CustomTranslate + 高速低延迟）并直接写入 Config.ini" />
+                                                ToolTipService.ToolTip="将当前游戏的翻译引擎设为 LocalAI（自动写入 CustomTranslate 低延迟配置）" />
                                     </StackPanel>
                                 </Grid>
                                 <TextBlock x:Name="BridgeTestResultText" Text="" FontSize="12" Opacity="0.82" TextWrapping="Wrap" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
 
-                        <!-- 3 模式切换栏 -->
+                        <!-- 2 模式切换栏（默认展示一键部署本地模型） -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="6">
@@ -1315,58 +1315,24 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="BridgeModeFreeBtn" Grid.Column="0" HorizontalAlignment="Stretch" Padding="10,8" Style="{ThemeResource AccentButtonStyle}" Click="BridgeModeFree_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE774;" FontSize="13" />
-                                        <TextBlock Text="免费高速防封池（0 占用）" FontSize="12" FontWeight="SemiBold" />
-                                    </StackPanel>
-                                </Button>
-                                <Button x:Name="BridgeModeLocalBtn" Grid.Column="1" HorizontalAlignment="Stretch" Padding="10,8" Click="BridgeModeLocal_Click">
+                                <Button x:Name="BridgeModeLocalBtn" Grid.Column="0" HorizontalAlignment="Stretch" Padding="10,8" Style="{ThemeResource AccentButtonStyle}" Click="BridgeModeLocal_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                         <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE950;" FontSize="13" />
-                                        <TextBlock Text="本地离线 AI 模型（一键部署）" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="本地离线 AI 模型（一键部署 / 移除）" FontSize="12" FontWeight="SemiBold" />
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="BridgeModeExtBtn" Grid.Column="2" HorizontalAlignment="Stretch" Padding="10,8" Click="BridgeModeExt_Click">
+                                <Button x:Name="BridgeModeExtBtn" Grid.Column="1" HorizontalAlignment="Stretch" Padding="10,8" Click="BridgeModeExt_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                         <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE8D7;" FontSize="13" />
-                                        <TextBlock Text="外部 Ollama / OpenAI 接口" FontSize="12" FontWeight="SemiBold" />
+                                        <TextBlock Text="外部服务 / Sugoi Translator / Ollama" FontSize="12" FontWeight="SemiBold" />
                                     </StackPanel>
                                 </Button>
                             </Grid>
                         </Border>
 
-                        <!-- 模式 1：免费高速防封池 -->
-                        <Border x:Name="BridgePanelFreeFast"
-                                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1" CornerRadius="8" Padding="16" Visibility="Visible">
-                            <StackPanel Spacing="12">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Edge/Bing + Google gtx 双源轮询防封池" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock Text="无需下载任何模型，自动轮询两大高速免费接口并在遇限流时冷却秒切，同时内置内存去重缓存（重复 UI 文本 0ms 秒回）。"
-                                               FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <Grid ColumnSpacing="14">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="防封最小请求间隔（毫秒）" FontSize="13" FontWeight="SemiBold" />
-                                        <TextBlock Text="推荐 150～250ms：比 XUnity 原生快 4～6 倍且保持安全水位" FontSize="11" Opacity="0.65" />
-                                    </StackPanel>
-                                    <NumberBox x:Name="BridgeIntervalBox" Grid.Column="1" Width="136" Value="180" Minimum="50" Maximum="2000" SmallChange="20" SpinButtonPlacementMode="Inline" VerticalAlignment="Center" ValueChanged="BridgeIntervalBox_ValueChanged" />
-                                    <Button Grid.Column="2" Content="清空内存缓存" Padding="10,6" VerticalAlignment="Center" Click="BridgeClearMemCache_Click" />
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- 模式 2：多本地离线 AI 模型一键部署/移除 -->
-                        <StackPanel x:Name="BridgePanelLocalLlm" Spacing="10" Visibility="Collapsed">
+                        <!-- 模式 1：多本地离线 AI 模型一键部署/移除 -->
+                        <StackPanel x:Name="BridgePanelLocalLlm" Spacing="10" Visibility="Visible">
                             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                     BorderThickness="1" CornerRadius="8" Padding="14">
