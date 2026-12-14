@@ -20,7 +20,8 @@ internal sealed record BridgeStats(
     long CacheHits,
     long AvgLatencyMs,
     string LastProvider,
-    string LastError
+    string LastError,
+    string LastSample = ""
 );
 
 /// <summary>
@@ -61,6 +62,7 @@ internal sealed class TranslationBridgeService : IDisposable
     private long _networkCount;
     private string _lastProvider = "未请求";
     private string _lastError = "";
+    private string _lastSample = "";
 
     public event Action<BridgeStats>? StatsChanged;
 
@@ -95,7 +97,11 @@ internal sealed class TranslationBridgeService : IDisposable
         _minIntervalMs = Math.Clamp(minIntervalMs, 50, 3000);
 
         var b = (llmBaseUrl ?? "").Trim().TrimEnd('/');
-        if (b.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+        if (_mode == "SugoiLocal")
+        {
+            _llmEndpoint = string.IsNullOrEmpty(b) ? "http://127.0.0.1:14366/" : b;
+        }
+        else if (b.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
             _llmEndpoint = b;
         else if (b.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
             _llmEndpoint = $"{b}/chat/completions";
@@ -149,7 +155,8 @@ internal sealed class TranslationBridgeService : IDisposable
             Interlocked.Read(ref _cacheHits),
             avg,
             _lastProvider,
-            _lastError
+            _lastError,
+            _lastSample
         );
     }
 
@@ -172,6 +179,28 @@ internal sealed class TranslationBridgeService : IDisposable
         }
     }
 
+    private static Dictionary<string, string> ParseQueryUtf8(string? rawQuery)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(rawQuery)) return map;
+        var q = rawQuery.StartsWith('?') ? rawQuery.Substring(1) : rawQuery;
+        foreach (var pair in q.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = pair.IndexOf('=');
+            if (idx < 0)
+            {
+                map[Uri.UnescapeDataString(pair.Replace('+', ' '))] = "";
+            }
+            else
+            {
+                var k = Uri.UnescapeDataString(pair.Substring(0, idx).Replace('+', ' '));
+                var v = Uri.UnescapeDataString(pair.Substring(idx + 1).Replace('+', ' '));
+                map[k] = v;
+            }
+        }
+        return map;
+    }
+
     private async Task HandleRequestAsync(HttpListenerContext ctx, CancellationToken ct)
     {
         try
@@ -185,9 +214,11 @@ internal sealed class TranslationBridgeService : IDisposable
                 return;
             }
 
-            var from = req.QueryString["from"] ?? "ja";
-            var to = req.QueryString["to"] ?? "zh-CN";
-            var text = req.QueryString["text"] ?? "";
+            // 必须按 UTF-8 手动解码 Query，避免 HttpListener.QueryString 默认 Latin-1 导致日文/中文乱码
+            var qs = ParseQueryUtf8(req.Url?.Query);
+            var from = qs.TryGetValue("from", out var fVal) && !string.IsNullOrWhiteSpace(fVal) ? fVal : "ja";
+            var to = qs.TryGetValue("to", out var tVal) && !string.IsNullOrWhiteSpace(tVal) ? tVal : "zh-CN";
+            var text = qs.TryGetValue("text", out var txtVal) ? txtVal : "";
 
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -239,6 +270,7 @@ internal sealed class TranslationBridgeService : IDisposable
             {
                 "LocalLlm" => await TranslateViaOpenAiAsync(text, from, to, ct).ConfigureAwait(false),
                 "ExternalOpenAi" => await TranslateViaOpenAiAsync(text, from, to, ct).ConfigureAwait(false),
+                "SugoiLocal" => await TranslateViaSugoiAsync(text, ct).ConfigureAwait(false),
                 _ => await TranslateViaFreeFastPoolAsync(text, from, to, ct).ConfigureAwait(false)
             };
 
@@ -249,6 +281,9 @@ internal sealed class TranslationBridgeService : IDisposable
             {
                 if (_memCache.Count > 20000) _memCache.Clear();
                 _memCache[cacheKey] = result;
+                var shortSrc = text.Length > 18 ? text.Substring(0, 18) + "…" : text;
+                var shortDst = result.Length > 18 ? result.Substring(0, 18) + "…" : result;
+                _lastSample = $"[{DateTime.Now:HH:mm:ss}] 「{shortSrc}」→「{shortDst}」({sw.ElapsedMilliseconds}ms)";
             }
             _lastError = "";
             NotifyStats();
@@ -455,6 +490,29 @@ internal sealed class TranslationBridgeService : IDisposable
 
         _lastProvider = _mode == "LocalLlm" ? $"本地 AI ({_llmModel})" : $"外部 API ({_llmModel})";
         return content.Trim();
+    }
+
+    private async Task<string> TranslateViaSugoiAsync(string text, CancellationToken ct)
+    {
+        var payload = JsonSerializer.Serialize(new { content = text, message = "translate sentences" });
+        using var req = new HttpRequestMessage(HttpMethod.Post, _llmEndpoint);
+        req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+        var raw = (await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).Trim();
+
+        // Sugoi 本地服务通常返回 JSON 字符串（如 "Good morning"）或纯文本
+        if (raw.StartsWith('"') && raw.EndsWith('"'))
+        {
+            try
+            {
+                var unquoted = JsonSerializer.Deserialize<string>(raw);
+                if (!string.IsNullOrWhiteSpace(unquoted)) raw = unquoted;
+            }
+            catch { }
+        }
+        _lastProvider = "Sugoi Translator 本地桥";
+        return raw;
     }
 
     public void Dispose()

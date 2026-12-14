@@ -1447,8 +1447,8 @@ public sealed partial class MainWindow : Window
         return new InstallRequest(
             GameDir: dir,
             Endpoint: effectiveEndpoint,
-            FromLang: FromLangBox.SelectedItem?.ToString() ?? "ja",
-            TargetLang: TargetLangBox.SelectedItem?.ToString() ?? "zh-CN",
+            FromLang: GetEditableComboValue(FromLangBox, "ja"),
+            TargetLang: GetEditableComboValue(TargetLangBox, "zh-CN"),
             MirrorPrefix: MirrorBox.Text?.Trim() ?? string.Empty,
             FallbackTmpFont: CfgTmpFontBox?.Text?.Trim() ?? string.Empty,
             AutoInstallTmpFont: CfgAutoTmpFontToggle?.IsOn ?? true,
@@ -2204,6 +2204,26 @@ public sealed partial class MainWindow : Window
         if (BridgeAutoLaunchModelToggle is not null) BridgeAutoLaunchModelToggle.IsOn = _settings.AutoStartLocalModelOnLaunch;
     }
 
+    private static string GetEditableComboValue(ComboBox box, string fallback)
+    {
+        var txt = box.Text?.Trim();
+        if (!string.IsNullOrEmpty(txt)) return txt;
+        var sel = box.SelectedItem?.ToString()?.Trim();
+        return string.IsNullOrEmpty(sel) ? fallback : sel;
+    }
+
+    private void WorkbenchLoaderOption_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing || FooterHintText is null) return;
+        FooterHintText.Text = "你修改了「注入方式」，请点击右侧「一键部署 / 更新汉化」重新部署框架文件。";
+    }
+
+    private void WorkbenchConfigOption_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing || FooterHintText is null) return;
+        FooterHintText.Text = "你修改了翻译配置，直接点右侧「仅保存配置」秒生效（游戏内按 ALT+R 热重载，无需重装）。";
+    }
+
     private static void SelectComboValue(ComboBox box, string value)
     {
         for (int i = 0; i < box.Items.Count; i++)
@@ -2214,14 +2234,18 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
+        if (box.IsEditable && !string.IsNullOrWhiteSpace(value))
+        {
+            box.Text = value;
+        }
     }
 
     private void SaveControlsIntoGlobalDefaults()
     {
         _settings.MirrorPrefix = MirrorBox.Text?.Trim() ?? "";
         _settings.Endpoint = EndpointBox.SelectedItem?.ToString() ?? "GoogleTranslateV2";
-        _settings.FromLang = FromLangBox.SelectedItem?.ToString() ?? "ja";
-        _settings.TargetLang = TargetLangBox.SelectedItem?.ToString() ?? "zh-CN";
+        _settings.FromLang = GetEditableComboValue(FromLangBox, "ja");
+        _settings.TargetLang = GetEditableComboValue(TargetLangBox, "zh-CN");
         _settings.ForceUiResizing = CfgForceWrapToggle.IsOn;
         _settings.ForceSplitChars = GetSplitCharsValue();
         _settings.LineSpacingScale = CfgLineSpacingBox.Text?.Trim() ?? "0.85";
@@ -2590,16 +2614,19 @@ public sealed partial class MainWindow : Window
     {
         var spec = LocalAiModelService.GetSpec(_settings.SelectedLocalModelId);
         var mode = _settings.BridgeMode;
-        string llmBase = mode == "LocalLlm"
+        bool isSugoi = mode == "SugoiLocal"
+            || (mode == "ExternalOpenAi" && (_settings.ExternalApiBaseUrl?.Contains(":14366", StringComparison.Ordinal) == true));
+        var effectiveMode = isSugoi ? "SugoiLocal" : mode;
+        string llmBase = effectiveMode == "LocalLlm"
             ? $"http://127.0.0.1:{_settings.LocalLlmPort}/v1"
             : _settings.ExternalApiBaseUrl;
-        string llmModel = mode == "LocalLlm" ? spec.Id : _settings.ExternalApiModel;
-        string llmKey = mode == "LocalLlm" ? "" : _settings.ExternalApiKey;
-        bool isSakura = mode == "LocalLlm"
+        string llmModel = effectiveMode == "LocalLlm" ? spec.Id : _settings.ExternalApiModel;
+        string llmKey = effectiveMode == "LocalLlm" ? "" : _settings.ExternalApiKey;
+        bool isSakura = effectiveMode == "LocalLlm"
             ? spec.IsSakuraPrompt
             : (_settings.ExternalApiModel?.Contains("sakura", StringComparison.OrdinalIgnoreCase) == true);
 
-        _bridge.Configure(mode, _settings.BridgePort, _settings.BridgeMinIntervalMs, llmBase, llmModel, llmKey, isSakura);
+        _bridge.Configure(effectiveMode, _settings.BridgePort, _settings.BridgeMinIntervalMs, llmBase, llmModel, llmKey, isSakura);
     }
 
     private void OnBridgeStatsChanged(BridgeStats stats)
@@ -2637,6 +2664,45 @@ public sealed partial class MainWindow : Window
 
         var errPart = string.IsNullOrEmpty(stats.LastError) ? "" : $" · 最近错误：{stats.LastError}";
         BridgeStatsText.Text = $"总请求 {stats.TotalRequests} · 缓存命中 {stats.CacheHits} · 平均延迟 {stats.AvgLatencyMs} ms · 后端：{stats.LastProvider}{errPart}";
+        if (BridgeLiveSampleText is not null)
+        {
+            if (!string.IsNullOrEmpty(stats.LastSample))
+            {
+                BridgeLiveSampleText.Text = stats.LastSample;
+                BridgeLiveSampleText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                BridgeLiveSampleText.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void BridgePresetSugoi_Click(object sender, RoutedEventArgs e)
+    {
+        BridgeExtUrlBox.Text = "http://127.0.0.1:14366";
+        BridgeExtModelBox.Text = "";
+        BridgeExtKeyBox.Text = "";
+        SetBridgeMode("ExternalOpenAi");
+        ShowBridgeTestMessage("已切至 Sugoi Translator 原生协议预设（http://127.0.0.1:14366），请确保本机已启动 Sugoi 翻译服务后点「测试翻译」。");
+    }
+
+    private void BridgePresetOllama_Click(object sender, RoutedEventArgs e)
+    {
+        BridgeExtUrlBox.Text = "http://127.0.0.1:11434/v1";
+        BridgeExtModelBox.Text = "qwen2.5:1.5b";
+        BridgeExtKeyBox.Text = "";
+        SetBridgeMode("ExternalOpenAi");
+        ShowBridgeTestMessage("已套用 Ollama 默认预设（127.0.0.1:11434/v1）。");
+    }
+
+    private void BridgePresetLmStudio_Click(object sender, RoutedEventArgs e)
+    {
+        BridgeExtUrlBox.Text = "http://127.0.0.1:1234/v1";
+        BridgeExtModelBox.Text = "local-model";
+        BridgeExtKeyBox.Text = "";
+        SetBridgeMode("ExternalOpenAi");
+        ShowBridgeTestMessage("已套用 LM Studio 默认预设（127.0.0.1:1234/v1）。");
     }
 
     private void ApplyBridgeModeVisuals()

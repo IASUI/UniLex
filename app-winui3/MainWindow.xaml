@@ -339,8 +339,17 @@
                                             </Grid.RowDefinitions>
 
                                             <ComboBox x:Name="LoaderModeBox" Grid.Column="0" Grid.Row="0"
-                                                      Header="注入方式" SelectedIndex="0" HorizontalAlignment="Stretch"
-                                                      ToolTipService.ToolTip="保持“自动选择”即可：工具会按 Unity 版本自动选择 BepInEx 5/6、ReiPatcher 或 MelonMod">
+                                                      SelectedIndex="0" HorizontalAlignment="Stretch"
+                                                      SelectionChanged="WorkbenchLoaderOption_Changed"
+                                                      ToolTipService.ToolTip="修改注入框架后需要点击底部「一键部署 / 更新汉化」重新部署插件文件">
+                                                <ComboBox.Header>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="注入方式" VerticalAlignment="Center" />
+                                                        <Border Background="#24F59E0B" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
+                                                            <TextBlock Text="改后需一键部署" FontSize="10" Foreground="#FBBF24" FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                </ComboBox.Header>
                                                 <x:String>自动选择（推荐）</x:String>
                                                 <x:String>BepInEx 5 / 6（标准模式）</x:String>
                                                 <x:String>ReiPatcher（Unity 4.x 备用）</x:String>
@@ -348,8 +357,17 @@
                                             </ComboBox>
 
                                             <ComboBox x:Name="EndpointBox" Grid.Column="1" Grid.Row="0"
-                                                      Header="翻译引擎" SelectedIndex="0" HorizontalAlignment="Stretch"
-                                                      ToolTipService.ToolTip="选「UniLexBridge」可解除 XUnity 免费接口硬限速，自动走免费高速池或本地 AI 模型">
+                                                      SelectedIndex="0" HorizontalAlignment="Stretch"
+                                                      SelectionChanged="WorkbenchConfigOption_Changed"
+                                                      ToolTipService.ToolTip="修改翻译引擎后只需点击底部「仅保存配置」，游戏内按 ALT+R 立即生效；选 UniLexBridge 可用免费高速桥或本地 AI">
+                                                <ComboBox.Header>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="翻译引擎" VerticalAlignment="Center" />
+                                                        <Border Background="#1C06B6D4" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
+                                                            <TextBlock Text="仅保存即生效" FontSize="10" Foreground="#22D3EE" FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                </ComboBox.Header>
                                                 <x:String>GoogleTranslateV2</x:String>
                                                 <x:String>UniLexBridge (内置高速网关)</x:String>
                                                 <x:String>GoogleTranslateCompat</x:String>
@@ -361,17 +379,52 @@
                                             </ComboBox>
 
                                             <ComboBox x:Name="FromLangBox" Grid.Column="0" Grid.Row="1"
-                                                      Header="游戏原文语言" SelectedIndex="1" HorizontalAlignment="Stretch">
-                                                <x:String>en</x:String>
+                                                      SelectedIndex="0" HorizontalAlignment="Stretch"
+                                                      IsEditable="True"
+                                                      SelectionChanged="WorkbenchConfigOption_Changed"
+                                                      ToolTipService.ToolTip="支持下拉选择或直接输入任意 ISO 语言代码（如 ja / en / ko / ru / auto），仅保存配置即生效">
+                                                <ComboBox.Header>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="游戏原文语言" VerticalAlignment="Center" />
+                                                        <Border Background="#1C06B6D4" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
+                                                            <TextBlock Text="仅保存即生效" FontSize="10" Foreground="#22D3EE" FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                </ComboBox.Header>
                                                 <x:String>ja</x:String>
+                                                <x:String>en</x:String>
                                                 <x:String>ko</x:String>
                                                 <x:String>auto</x:String>
+                                                <x:String>ru</x:String>
+                                                <x:String>de</x:String>
+                                                <x:String>fr</x:String>
+                                                <x:String>es</x:String>
+                                                <x:String>pt</x:String>
+                                                <x:String>it</x:String>
+                                                <x:String>th</x:String>
+                                                <x:String>vi</x:String>
+                                                <x:String>zh-TW</x:String>
+                                                <x:String>zh-CN</x:String>
                                             </ComboBox>
 
                                             <ComboBox x:Name="TargetLangBox" Grid.Column="1" Grid.Row="1"
-                                                      Header="目标译文语言" SelectedIndex="0" HorizontalAlignment="Stretch">
+                                                      SelectedIndex="0" HorizontalAlignment="Stretch"
+                                                      IsEditable="True"
+                                                      SelectionChanged="WorkbenchConfigOption_Changed"
+                                                      ToolTipService.ToolTip="支持下拉选择或手动输入任意目标语言代码，仅保存配置即生效">
+                                                <ComboBox.Header>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="目标译文语言" VerticalAlignment="Center" />
+                                                        <Border Background="#1C06B6D4" CornerRadius="8" Padding="6,1" VerticalAlignment="Center">
+                                                            <TextBlock Text="仅保存即生效" FontSize="10" Foreground="#22D3EE" FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                </ComboBox.Header>
                                                 <x:String>zh-CN</x:String>
                                                 <x:String>zh-TW</x:String>
+                                                <x:String>en</x:String>
+                                                <x:String>ja</x:String>
+                                                <x:String>ko</x:String>
                                             </ComboBox>
                                         </Grid>
 
@@ -1236,6 +1289,7 @@
                                             </Border>
                                         </StackPanel>
                                         <TextBlock x:Name="BridgeStatsText" Text="总请求 0 · 缓存命中 0 · 平均延迟 0 ms · 后端：待启动" FontSize="12" Opacity="0.68" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock x:Name="BridgeLiveSampleText" Text="" FontSize="11" Foreground="#34D399" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <Button x:Name="BridgeToggleBtn" Style="{ThemeResource AccentButtonStyle}" Padding="14,7" Click="BridgeToggle_Click">
@@ -1338,13 +1392,24 @@
                             <StackPanel x:Name="LocalModelsListPanel" Spacing="8" />
                         </StackPanel>
 
-                        <!-- 模式 3：外部 Ollama / LM Studio / OpenAI 接口 -->
+                        <!-- 模式 3：外部 Ollama / LM Studio / Sugoi Translator / OpenAI 接口 -->
                         <Border x:Name="BridgePanelExternal"
                                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="16" Visibility="Collapsed">
-                            <StackPanel Spacing="10">
-                                <TextBlock Text="接入外部 OpenAI 兼容服务（Ollama / LM Studio / Sakura Launcher / 云端 API）" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="接入外部本地桥（Sugoi Translator / Ollama / LM Studio / OpenAI API）" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                        <Button Content="Sugoi Translator" Padding="9,4" FontSize="11" Click="BridgePresetSugoi_Click" ToolTipService.ToolTip="原生适配 Sugoi Translator 本地 HTTP 协议 (127.0.0.1:14366)" />
+                                        <Button Content="Ollama" Padding="9,4" FontSize="11" Click="BridgePresetOllama_Click" />
+                                        <Button Content="LM Studio" Padding="9,4" FontSize="11" Click="BridgePresetLmStudio_Click" />
+                                    </StackPanel>
+                                </Grid>
                                 <Grid ColumnSpacing="12" RowSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1354,9 +1419,9 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-                                    <TextBox x:Name="BridgeExtUrlBox" Grid.Column="0" Grid.Row="0" Header="API Base URL" PlaceholderText="http://127.0.0.1:11434/v1" TextChanged="BridgeSettingsInput_Changed" />
-                                    <TextBox x:Name="BridgeExtModelBox" Grid.Column="1" Grid.Row="0" Header="模型名称（Model）" PlaceholderText="qwen2.5:1.5b / sakura-1.5b" TextChanged="BridgeSettingsInput_Changed" />
-                                    <TextBox x:Name="BridgeExtKeyBox" Grid.Column="0" Grid.Row="1" Grid.ColumnSpan="2" Header="API Key（本地 Ollama 留空即可）" PlaceholderText="sk-..." TextChanged="BridgeSettingsInput_Changed" />
+                                    <TextBox x:Name="BridgeExtUrlBox" Grid.Column="0" Grid.Row="0" Header="服务地址（URL）" PlaceholderText="http://127.0.0.1:11434/v1 或 http://127.0.0.1:14366" TextChanged="BridgeSettingsInput_Changed" />
+                                    <TextBox x:Name="BridgeExtModelBox" Grid.Column="1" Grid.Row="0" Header="模型名称（Sugoi 模式可留空）" PlaceholderText="qwen2.5:1.5b / sakura-1.5b" TextChanged="BridgeSettingsInput_Changed" />
+                                    <TextBox x:Name="BridgeExtKeyBox" Grid.Column="0" Grid.Row="1" Grid.ColumnSpan="2" Header="API Key（本地服务留空即可）" PlaceholderText="sk-..." TextChanged="BridgeSettingsInput_Changed" />
                                 </Grid>
                             </StackPanel>
                         </Border>
