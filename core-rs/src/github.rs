@@ -636,7 +636,22 @@ pub fn check_app_update(
     };
 
     let release = match rel_opt {
-        Some(r) => r,
+        Some(r) => {
+            // 正式版通道严格隔离：绝不把预发布版当作正式版推送
+            if !include_prerelease && (r.prerelease || r.tag_name.contains('-')) {
+                return Ok(AppUpdateInfo {
+                    current_version: current_version.to_string(),
+                    latest_version: current_version.to_string(),
+                    has_update: false,
+                    is_prerelease: false,
+                    release_notes: String::new(),
+                    download_url: String::new(),
+                    asset_name: String::new(),
+                    html_url: format!("https://github.com/{}/{}/releases", owner, repo),
+                });
+            }
+            r
+        }
         None => {
             return Ok(AppUpdateInfo {
                 current_version: current_version.to_string(),

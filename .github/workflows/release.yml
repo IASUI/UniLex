@@ -252,16 +252,17 @@ jobs:
             } else {
               $commits = git log $tag --pretty=format:"- %s (%h)"
             }
-            $extracted = "### 更新内容`n`n" + ($commits -join "`n")
+            $commitList = $commits -join "`n"
+            $extracted = "## 中文更新说明`n`n$commitList`n`n---`n`n## English Release Notes`n`n$commitList"
           }
 
           $preBanner = if ($isPre) {
-            "> [!NOTE]`n> 当前为预发布测试版（Pre-release），供提前尝鲜与验证；正式稳定版 ``$baseTag`` 发布后本预发布版将自动清理下线。`n`n"
+            "> [!NOTE]`n> **预发布测试版 (Pre-release)**：供提前体验与验证；正式稳定版 ``$baseTag`` 发布后本预发布版将自动清理下线。`n> **Pre-release Notice**: For early testing and feedback; superseded pre-releases are automatically cleaned up once stable ``$baseTag`` ships.`n`n"
           } else {
             ""
           }
 
-          $footer = "`n`n---`n### 下载说明`n- **标准安装版（推荐）**：``UniLex-Setup-win-x64.exe``（约 9 MB，自动检测并按需在线补装 .NET 8 与 Windows App Runtime 1.7，已装则直接跳过）`n- **零依赖独立绿色版**：``UniLex-Standalone-win-x64.zip``（内置完整运行库，无需安装任何环境，解压即用）`n- **精简绿色版**：``UniLex-Portable-win-x64.zip``（约 12 MB，适合已装运行库的用户与在线增量更新）"
+          $footer = "`n`n---`n### 下载说明 / Download Guide`n- **标准安装版（推荐） / Standard Installer (Recommended)**：``UniLex-Setup-win-x64.exe``（自动检测并按需在线补装 .NET 8 与 Windows App Runtime 1.7 / Auto-detects and installs missing runtimes on demand）`n- **零依赖独立绿色版 / Standalone Portable (Zero Dependencies)**：``UniLex-Standalone-win-x64.zip``（内置完整运行库，解压即用 / Self-contained, extract and run）`n- **精简绿色版 / Slim Portable**：``UniLex-Portable-win-x64.zip``（复用系统运行库，亦用于应用内增量自更新 / Framework-dependent, also used for in-app self-updates）"
           Set-Content -Path $notesFile -Value ($preBanner + $extracted + $footer) -Encoding UTF8
 
       - name: Attest Build Provenance

@@ -2240,13 +2240,16 @@ public sealed partial class MainWindow : Window
         SyncTitleBarColors();
     }
 
-    private void UpdateChannelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void UpdateChannelBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isInitializing) return;
         _settings.UpdateChannel = UpdateChannelBox.SelectedIndex == 1 ? "Beta" : "Stable";
         SaveSettings();
+        _pendingAppUpdate = null;
+        AppUpdateBar.IsOpen = false;
         var chText = _settings.UpdateChannel == "Beta" ? "测试版 (Beta)" : "正式版 (Stable)";
-        AppUpdateStatusText.Text = $"已切换至「{chText}」更新通道，点击「检查软件更新」即可检测该通道最新版本。";
+        AppUpdateStatusText.Text = $"已切换至「{chText}」更新通道，正在自动检查该通道最新版本...";
+        await CheckAppUpdateAsync(silentIfLatest: false);
     }
 
     private void MirrorPresetDirect_Click(object sender, RoutedEventArgs e) => MirrorBox.Text = "";
@@ -2298,13 +2301,16 @@ public sealed partial class MainWindow : Window
                 {
                     _pendingAppUpdate = null;
                     AppUpdateBar.Title = "当前已是最新版本";
-                    AppUpdateBar.Message = $"UniLex v{CurrentVersion} 已是当前「{chLabel}」通道最新（远端：{info.LatestVersion}）。";
+                    var detailMsg = includePrerelease && !info.IsPrerelease
+                        ? $"UniLex v{CurrentVersion} 已是「{chLabel}」通道最新（当前暂无更新的 Beta 预发布，远端最新正式版为 {info.LatestVersion}）。"
+                        : $"UniLex v{CurrentVersion} 已是「{chLabel}」通道最新（远端：{info.LatestVersion}）。";
+                    AppUpdateBar.Message = detailMsg;
                     AppUpdateBar.Severity = InfoBarSeverity.Success;
                     ApplyAppUpdateBtn.Visibility = Visibility.Collapsed;
                     ApplyAppUpdateMirrorBtn.Visibility = Visibility.Collapsed;
                     AppUpdateBar.IsOpen = true;
-                    AppUpdateStatusText.Text = $"当前已是「{chLabel}」通道最新版本 (v{CurrentVersion})。";
-                    AppendLog($"UniLex 已是「{chLabel}」通道最新版本 (v{CurrentVersion})。");
+                    AppUpdateStatusText.Text = detailMsg;
+                    AppendLog(detailMsg);
                 }
             }
             else if (!silentIfLatest)
