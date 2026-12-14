@@ -14,6 +14,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
@@ -68,6 +69,9 @@ public sealed partial class MainWindow : Window
     private int _activeConfigTab = 0;
     private bool _isBusy;
     private bool _isInitializing = true;
+    private readonly TranslationBridgeService _bridge = new();
+    private readonly LocalAiModelService _localAi = new();
+    private CancellationTokenSource? _modelOpCts;
     private SubclassProc? _subclassProc;
 
     private const uint WM_GETMINMAXINFO = 0x0024;
@@ -149,11 +153,23 @@ public sealed partial class MainWindow : Window
 
         NativeCore.EnableProgressCallback();
         NativeCore.ProgressChanged += OnNativeProgressChanged;
+        _bridge.StatsChanged += OnBridgeStatsChanged;
         this.Closed += (_, _) =>
         {
             NativeCore.ProgressChanged -= OnNativeProgressChanged;
+            _bridge.StatsChanged -= OnBridgeStatsChanged;
+            try { _modelOpCts?.Cancel(); } catch { }
+            _bridge.Dispose();
+            _localAi.Dispose();
             SaveWindowSizeIfNormal();
         };
+
+        ApplyBridgeModeVisuals();
+        RenderLocalModelsList();
+        if (_settings.BridgeAutoStart)
+        {
+            _ = EnsureBridgeStartedAsync(startLocalModelIfConfigured: false);
+        }
 
         _ = RefreshCacheInfoAsync();
         RenderGamesHistory();
@@ -332,6 +348,7 @@ public sealed partial class MainWindow : Window
         CancelTaskBtn.IsEnabled = false;
         TaskStageText.Text = "正在取消当前操作...";
         NativeCore.CancelCurrentOperation();
+        try { _modelOpCts?.Cancel(); } catch { }
         AppendLog("正在取消当前下载/部署任务...");
     }
 
@@ -382,11 +399,12 @@ public sealed partial class MainWindow : Window
 
     private void MainNav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (DeployPage is null || ConfigPage is null || CachePage is null || SettingsPage is null) return;
+        if (DeployPage is null || ConfigPage is null || BridgePage is null || CachePage is null || SettingsPage is null) return;
         if (args.SelectedItemContainer?.Tag is not string tag) return;
 
         DeployPage.Visibility = tag == "deploy" ? Visibility.Visible : Visibility.Collapsed;
         ConfigPage.Visibility = tag == "config" ? Visibility.Visible : Visibility.Collapsed;
+        BridgePage.Visibility = tag == "bridge" ? Visibility.Visible : Visibility.Collapsed;
         CachePage.Visibility = tag == "cache" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = tag == "settings" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -398,6 +416,12 @@ public sealed partial class MainWindow : Window
             {
                 RenderAllIniEntries(IniSearchBox?.Text ?? "");
             }
+        }
+        else if (tag == "bridge")
+        {
+            ApplyBridgeModeVisuals();
+            RenderLocalModelsList();
+            UpdateBridgeStatusUi(_bridge.GetStats());
         }
         else if (tag == "cache")
         {
@@ -725,7 +749,15 @@ public sealed partial class MainWindow : Window
         _isInitializing = true;
         try
         {
-            SelectComboValue(EndpointBox, c.Endpoint);
+            if (c.Endpoint.Equals("CustomTranslate", StringComparison.OrdinalIgnoreCase)
+                && c.CustomEndpointUrl.Contains($"127.0.0.1:{_settings.BridgePort}", StringComparison.OrdinalIgnoreCase))
+            {
+                SelectComboValue(EndpointBox, "UniLexBridge (内置高速网关)");
+            }
+            else
+            {
+                SelectComboValue(EndpointBox, c.Endpoint);
+            }
             SelectComboValue(FromLangBox, c.FromLang);
             SelectComboValue(TargetLangBox, c.TargetLang);
 
@@ -1405,9 +1437,16 @@ public sealed partial class MainWindow : Window
             _ => "auto"
         };
 
+        var rawEndpoint = EndpointBox.SelectedItem?.ToString() ?? "GoogleTranslateV2";
+        bool useBuiltInBridge = rawEndpoint.StartsWith("UniLexBridge", StringComparison.OrdinalIgnoreCase);
+        var effectiveEndpoint = useBuiltInBridge ? "CustomTranslate" : rawEndpoint;
+        var effectiveCustomUrl = useBuiltInBridge
+            ? $"http://127.0.0.1:{_settings.BridgePort}/translate"
+            : (CfgCustomUrlBox?.Text?.Trim() ?? string.Empty);
+
         return new InstallRequest(
             GameDir: dir,
-            Endpoint: EndpointBox.SelectedItem?.ToString() ?? "GoogleTranslateV2",
+            Endpoint: effectiveEndpoint,
             FromLang: FromLangBox.SelectedItem?.ToString() ?? "ja",
             TargetLang: TargetLangBox.SelectedItem?.ToString() ?? "zh-CN",
             MirrorPrefix: MirrorBox.Text?.Trim() ?? string.Empty,
@@ -1420,7 +1459,7 @@ public sealed partial class MainWindow : Window
             ForceSplitChars: GetSplitCharsValue(),
             LineSpacingScale: CfgLineSpacingBox?.Text?.Trim() ?? string.Empty,
             TextGetterCompat: CfgTextGetterToggle?.IsOn ?? true,
-            CustomEndpointUrl: CfgCustomUrlBox?.Text?.Trim() ?? string.Empty,
+            CustomEndpointUrl: effectiveCustomUrl,
             EnableBatching: CfgBatchingToggle?.IsOn ?? true,
             MaxCharsPerTranslation: GetNumberBoxUint(CfgMaxCharsBox, 400),
             IgnoreWhitespaceInDialogue: CfgIgnoreWhitespaceToggle?.IsOn ?? true,
@@ -2155,6 +2194,14 @@ public sealed partial class MainWindow : Window
             _ => 0
         };
         UpdateChannelBox.SelectedIndex = string.Equals(_settings.UpdateChannel, "Beta", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+        if (BridgeIntervalBox is not null) BridgeIntervalBox.Value = _settings.BridgeMinIntervalMs;
+        if (BridgeHfMirrorBox is not null) BridgeHfMirrorBox.Text = _settings.HfMirrorPrefix;
+        if (BridgeExtUrlBox is not null) BridgeExtUrlBox.Text = _settings.ExternalApiBaseUrl;
+        if (BridgeExtModelBox is not null) BridgeExtModelBox.Text = _settings.ExternalApiModel;
+        if (BridgeExtKeyBox is not null) BridgeExtKeyBox.Text = _settings.ExternalApiKey;
+        if (BridgeAutoStartToggle is not null) BridgeAutoStartToggle.IsOn = _settings.BridgeAutoStart;
+        if (BridgeAutoLaunchModelToggle is not null) BridgeAutoLaunchModelToggle.IsOn = _settings.AutoStartLocalModelOnLaunch;
     }
 
     private static void SelectComboValue(ComboBox box, string value)
@@ -2504,13 +2551,24 @@ public sealed partial class MainWindow : Window
     }
 
     // ==================== 快捷操作 ====================
-    private void LaunchGame_Click(object sender, RoutedEventArgs e)
+    private async void LaunchGame_Click(object sender, RoutedEventArgs e)
     {
         if (_lastGameInfo is null) return;
         var target = _lastGameInfo.LaunchTarget ?? _lastGameInfo.ExeName;
         if (string.IsNullOrEmpty(target)) return;
         var fullPath = Path.Combine(_lastGameInfo.GameDir, target);
         if (!File.Exists(fullPath)) return;
+
+        // 若当前游戏使用内置 UniLexBridge，按设置在启动游戏前自动拉起网关与所选本地模型
+        var selectedEp = EndpointBox.SelectedItem?.ToString() ?? "";
+        bool usesBridge = selectedEp.StartsWith("UniLexBridge", StringComparison.OrdinalIgnoreCase)
+            || (selectedEp.Equals("CustomTranslate", StringComparison.OrdinalIgnoreCase)
+                && (CfgCustomUrlBox?.Text?.Contains($"127.0.0.1:{_settings.BridgePort}", StringComparison.OrdinalIgnoreCase) == true));
+        if (usesBridge && _settings.AutoStartLocalModelOnLaunch)
+        {
+            await EnsureBridgeStartedAsync(startLocalModelIfConfigured: true);
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo
@@ -2524,6 +2582,436 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             AppendLog($"启动游戏失败: {ex.Message}");
+        }
+    }
+
+    // ==================== 本地翻译网关与多本地 AI 模型管理 ====================
+    private void ConfigureBridgeFromSettings()
+    {
+        var spec = LocalAiModelService.GetSpec(_settings.SelectedLocalModelId);
+        var mode = _settings.BridgeMode;
+        string llmBase = mode == "LocalLlm"
+            ? $"http://127.0.0.1:{_settings.LocalLlmPort}/v1"
+            : _settings.ExternalApiBaseUrl;
+        string llmModel = mode == "LocalLlm" ? spec.Id : _settings.ExternalApiModel;
+        string llmKey = mode == "LocalLlm" ? "" : _settings.ExternalApiKey;
+        bool isSakura = mode == "LocalLlm"
+            ? spec.IsSakuraPrompt
+            : (_settings.ExternalApiModel?.Contains("sakura", StringComparison.OrdinalIgnoreCase) == true);
+
+        _bridge.Configure(mode, _settings.BridgePort, _settings.BridgeMinIntervalMs, llmBase, llmModel, llmKey, isSakura);
+    }
+
+    private void OnBridgeStatsChanged(BridgeStats stats)
+    {
+        this.DispatcherQueue.TryEnqueue(() => UpdateBridgeStatusUi(stats));
+    }
+
+    private void UpdateBridgeStatusUi(BridgeStats stats)
+    {
+        if (BridgeStatusTitleText is null || BridgeStatsText is null) return;
+
+        BridgeUrlPillText.Text = stats.ListenUrl;
+        if (stats.IsRunning)
+        {
+            var modeLabel = stats.Mode switch
+            {
+                "LocalLlm" => $"本地 AI · {LocalAiModelService.GetSpec(_settings.SelectedLocalModelId).DisplayName}",
+                "ExternalOpenAi" => $"外部 API · {_settings.ExternalApiModel}",
+                _ => "免费高速防封池"
+            };
+            BridgeStatusTitleText.Text = $"本地翻译网关：运行中（{modeLabel}）";
+            BridgeStatusBadge.Background = new SolidColorBrush(Color.FromArgb(36, 16, 185, 129));
+            BridgeStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 52, 211, 153));
+            BridgeToggleBtnText.Text = "停止网关";
+            BridgeToggleIcon.Glyph = "\uE71A";
+        }
+        else
+        {
+            BridgeStatusTitleText.Text = "本地翻译网关：已停止";
+            BridgeStatusBadge.Background = new SolidColorBrush(Color.FromArgb(36, 100, 116, 139));
+            BridgeStatusIcon.Foreground = new SolidColorBrush(Color.FromArgb(255, 148, 163, 184));
+            BridgeToggleBtnText.Text = "启动网关";
+            BridgeToggleIcon.Glyph = "\uE768";
+        }
+
+        var errPart = string.IsNullOrEmpty(stats.LastError) ? "" : $" · 最近错误：{stats.LastError}";
+        BridgeStatsText.Text = $"总请求 {stats.TotalRequests} · 缓存命中 {stats.CacheHits} · 平均延迟 {stats.AvgLatencyMs} ms · 后端：{stats.LastProvider}{errPart}";
+    }
+
+    private void ApplyBridgeModeVisuals()
+    {
+        if (BridgeModeFreeBtn is null || BridgePanelFreeFast is null) return;
+        var accent = (Style)Application.Current.Resources["AccentButtonStyle"];
+        var def = (Style)Application.Current.Resources["DefaultButtonStyle"];
+
+        var mode = _settings.BridgeMode;
+        BridgeModeFreeBtn.Style = mode == "FreeFast" ? accent : def;
+        BridgeModeLocalBtn.Style = mode == "LocalLlm" ? accent : def;
+        BridgeModeExtBtn.Style = mode == "ExternalOpenAi" ? accent : def;
+
+        BridgePanelFreeFast.Visibility = mode == "FreeFast" ? Visibility.Visible : Visibility.Collapsed;
+        BridgePanelLocalLlm.Visibility = mode == "LocalLlm" ? Visibility.Visible : Visibility.Collapsed;
+        BridgePanelExternal.Visibility = mode == "ExternalOpenAi" ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBridgeStatusUi(_bridge.GetStats());
+    }
+
+    private void BridgeModeFree_Click(object sender, RoutedEventArgs e) => SetBridgeMode("FreeFast");
+    private void BridgeModeLocal_Click(object sender, RoutedEventArgs e) => SetBridgeMode("LocalLlm");
+    private void BridgeModeExt_Click(object sender, RoutedEventArgs e) => SetBridgeMode("ExternalOpenAi");
+
+    private void SetBridgeMode(string mode)
+    {
+        _settings.BridgeMode = mode;
+        SaveSettings();
+        ConfigureBridgeFromSettings();
+        ApplyBridgeModeVisuals();
+        RenderLocalModelsList();
+    }
+
+    private void BridgeIntervalBox_ValueChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_isInitializing || double.IsNaN(sender.Value)) return;
+        _settings.BridgeMinIntervalMs = Math.Clamp((int)Math.Round(sender.Value), 50, 2000);
+        SaveSettings();
+        ConfigureBridgeFromSettings();
+    }
+
+    private void BridgeSettingsInput_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_isInitializing) return;
+        if (BridgeHfMirrorBox is not null) _settings.HfMirrorPrefix = BridgeHfMirrorBox.Text?.Trim() ?? "";
+        if (BridgeExtUrlBox is not null) _settings.ExternalApiBaseUrl = BridgeExtUrlBox.Text?.Trim() ?? "";
+        if (BridgeExtModelBox is not null) _settings.ExternalApiModel = BridgeExtModelBox.Text?.Trim() ?? "";
+        if (BridgeExtKeyBox is not null) _settings.ExternalApiKey = BridgeExtKeyBox.Text?.Trim() ?? "";
+        SaveSettings();
+        ConfigureBridgeFromSettings();
+    }
+
+    private void BridgeLifecycleToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing) return;
+        if (BridgeAutoStartToggle is not null) _settings.BridgeAutoStart = BridgeAutoStartToggle.IsOn;
+        if (BridgeAutoLaunchModelToggle is not null) _settings.AutoStartLocalModelOnLaunch = BridgeAutoLaunchModelToggle.IsOn;
+        SaveSettings();
+    }
+
+    private void BridgeClearMemCache_Click(object sender, RoutedEventArgs e)
+    {
+        _bridge.ClearMemoryCache();
+        ShowBridgeTestMessage("已清空网关内存译文缓存。");
+    }
+
+    private void ShowBridgeTestMessage(string msg)
+    {
+        if (BridgeTestResultText is null) return;
+        BridgeTestResultText.Text = msg;
+        BridgeTestResultText.Visibility = Visibility.Visible;
+    }
+
+    private async Task<bool> EnsureBridgeStartedAsync(bool startLocalModelIfConfigured)
+    {
+        ConfigureBridgeFromSettings();
+        try
+        {
+            if (startLocalModelIfConfigured && _settings.BridgeMode == "LocalLlm")
+            {
+                var spec = LocalAiModelService.GetSpec(_settings.SelectedLocalModelId);
+                if (!LocalAiModelService.IsRuntimeInstalled(_cacheDir) || !LocalAiModelService.IsModelInstalled(_cacheDir, spec))
+                {
+                    ShowBridgeTestMessage($"所选本地模型「{spec.DisplayName}」尚未部署，请先点击下方「一键部署」。");
+                    return false;
+                }
+                if (!_localAi.IsServerRunning || !string.Equals(_localAi.RunningModelId, spec.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowBridgeTestMessage($"正在后台加载本地模型「{spec.DisplayName}」（首次加载约需 3～10 秒）...");
+                    await _localAi.StartServerAsync(_cacheDir, spec, _settings.LocalLlmPort);
+                }
+            }
+            if (!_bridge.IsRunning)
+            {
+                _bridge.Start();
+            }
+            UpdateBridgeStatusUi(_bridge.GetStats());
+            RenderLocalModelsList();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowBridgeTestMessage($"启动本地翻译服务失败：{ex.Message}");
+            AppendLog($"启动本地翻译服务失败: {ex.Message}");
+            return false;
+        }
+    }
+
+    private async void BridgeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_bridge.IsRunning)
+        {
+            _bridge.Stop();
+            _localAi.StopServer();
+            ShowBridgeTestMessage("已停止本地翻译网关与本地模型进程（显存与内存已释放）。");
+            RenderLocalModelsList();
+        }
+        else
+        {
+            var ok = await EnsureBridgeStartedAsync(startLocalModelIfConfigured: true);
+            if (ok) ShowBridgeTestMessage($"本地翻译网关已就绪：{_bridge.EndpointUrl}");
+        }
+    }
+
+    private async void BridgeTest_Click(object sender, RoutedEventArgs e)
+    {
+        var ok = await EnsureBridgeStartedAsync(startLocalModelIfConfigured: true);
+        if (!ok) return;
+
+        ShowBridgeTestMessage("正在测试翻译「おはようございます、今日もいい天気ですね。」...");
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            var translated = await _bridge.TranslateAsync("おはようございます、今日もいい天気ですね。", "ja", "zh-CN");
+            sw.Stop();
+            ShowBridgeTestMessage($"测试成功（耗时 {sw.ElapsedMilliseconds} ms）：「{translated}」");
+        }
+        catch (Exception ex)
+        {
+            ShowBridgeTestMessage($"测试翻译失败：{ex.Message}");
+        }
+    }
+
+    private async void BridgeApplyToGame_Click(object sender, RoutedEventArgs e)
+    {
+        SelectComboValue(EndpointBox, "UniLexBridge (内置高速网关)");
+        CfgCustomUrlBox.Text = $"http://127.0.0.1:{_settings.BridgePort}/translate";
+        await EnsureBridgeStartedAsync(startLocalModelIfConfigured: true);
+
+        if (_lastGameInfo is not null)
+        {
+            await SaveToCurrentGameIniAsync();
+            ShowBridgeTestMessage($"已将「UniLexBridge」写入当前游戏 Config.ini（已自动开启低延迟），切回游戏按 ALT+R 立即生效！");
+        }
+        else
+        {
+            ShowBridgeTestMessage("已将工作台默认翻译引擎设为「UniLexBridge (内置高速网关)」，去工作台选择游戏部署或保存即可。");
+        }
+    }
+
+    private void OpenLocalAiDir_Click(object sender, RoutedEventArgs e)
+    {
+        var dir = LocalAiModelService.GetAiRoot(_cacheDir);
+        try { Directory.CreateDirectory(dir); } catch { }
+        OpenInExplorer(dir);
+    }
+
+    private async void RemoveLocalRuntime_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "确认移除 llama.cpp 推理引擎？",
+            Content = "将停止正在运行的本地模型进程并删除 local_ai\\runtime（已下载的模型 GGUF 文件会保留）。",
+            PrimaryButtonText = "确认移除",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = this.Content.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        try
+        {
+            _localAi.RemoveRuntime(_cacheDir);
+            ShowBridgeTestMessage("已移除 llama.cpp 推理引擎。");
+            RenderLocalModelsList();
+        }
+        catch (Exception ex)
+        {
+            ShowBridgeTestMessage($"移除失败：{ex.Message}");
+        }
+    }
+
+    private void RenderLocalModelsList()
+    {
+        if (LocalModelsListPanel is null || LocalRuntimeStatusText is null) return;
+        bool rtOk = LocalAiModelService.IsRuntimeInstalled(_cacheDir);
+        LocalRuntimeStatusText.Text = rtOk
+            ? $"推理引擎：llama-server (Vulkan) 已就绪 · 目录：{LocalAiModelService.GetAiRoot(_cacheDir)}"
+            : "推理引擎：未部署（点击下方任意模型「一键部署」时会自动下载并解压）";
+        if (RemoveRuntimeBtn is not null) RemoveRuntimeBtn.IsEnabled = rtOk;
+
+        LocalModelsListPanel.Children.Clear();
+        foreach (var spec in LocalAiModelService.Catalog)
+        {
+            bool installed = LocalAiModelService.IsModelInstalled(_cacheDir, spec);
+            bool isSelected = string.Equals(_settings.SelectedLocalModelId, spec.Id, StringComparison.OrdinalIgnoreCase);
+            bool isRunning = _localAi.IsServerRunning && string.Equals(_localAi.RunningModelId, spec.Id, StringComparison.OrdinalIgnoreCase);
+
+            var card = new Border
+            {
+                Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                BorderBrush = isSelected
+                    ? new SolidColorBrush(Color.FromArgb(160, 59, 130, 246))
+                    : (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(16, 13, 16, 13)
+            };
+
+            var grid = new Grid { ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = spec.DisplayName,
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            titleRow.Children.Add(MakePill(spec.SizeLabel, Color.FromArgb(30, 59, 130, 246), Color.FromArgb(255, 96, 165, 250)));
+            if (isRunning)
+                titleRow.Children.Add(MakePill("运行中", Color.FromArgb(36, 16, 185, 129), Color.FromArgb(255, 52, 211, 153)));
+            else if (installed)
+                titleRow.Children.Add(MakePill("已部署", Color.FromArgb(30, 6, 182, 212), Color.FromArgb(255, 34, 211, 238)));
+            else
+                titleRow.Children.Add(MakePill("未部署", Color.FromArgb(28, 148, 163, 184), Color.FromArgb(255, 148, 163, 184)));
+
+            if (isSelected)
+                titleRow.Children.Add(MakePill("当前默认", Color.FromArgb(36, 139, 92, 246), Color.FromArgb(255, 167, 139, 250)));
+
+            left.Children.Add(titleRow);
+            left.Children.Add(new TextBlock
+            {
+                Text = $"{spec.Tagline} · 占用 {spec.RamVramLabel}",
+                FontSize = 12,
+                Opacity = 0.68,
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            var specCap = spec;
+
+            if (!installed)
+            {
+                var deployBtn = new Button
+                {
+                    Content = "一键部署",
+                    Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                    Padding = new Thickness(12, 5, 12, 5)
+                };
+                deployBtn.Click += async (_, _) => await DeployLocalModelAsync(specCap);
+                actions.Children.Add(deployBtn);
+            }
+            else
+            {
+                if (!isSelected)
+                {
+                    var useBtn = new Button { Content = "设为当前", Padding = new Thickness(10, 5, 10, 5) };
+                    useBtn.Click += (_, _) =>
+                    {
+                        _settings.SelectedLocalModelId = specCap.Id;
+                        _settings.BridgeMode = "LocalLlm";
+                        SaveSettings();
+                        ConfigureBridgeFromSettings();
+                        RenderLocalModelsList();
+                        UpdateBridgeStatusUi(_bridge.GetStats());
+                    };
+                    actions.Children.Add(useBtn);
+                }
+
+                var startStopBtn = new Button
+                {
+                    Content = isRunning ? "停止" : "启动",
+                    Padding = new Thickness(10, 5, 10, 5)
+                };
+                startStopBtn.Click += async (_, _) =>
+                {
+                    if (isRunning)
+                    {
+                        _localAi.StopServer();
+                        ShowBridgeTestMessage($"已停止本地模型「{specCap.DisplayName}」并释放显存。");
+                        RenderLocalModelsList();
+                    }
+                    else
+                    {
+                        _settings.SelectedLocalModelId = specCap.Id;
+                        _settings.BridgeMode = "LocalLlm";
+                        SaveSettings();
+                        await EnsureBridgeStartedAsync(startLocalModelIfConfigured: true);
+                    }
+                };
+                actions.Children.Add(startStopBtn);
+
+                var removeBtn = new Button { Content = "移除", Padding = new Thickness(10, 5, 10, 5) };
+                removeBtn.Click += async (_, _) =>
+                {
+                    var dlg = new ContentDialog
+                    {
+                        Title = $"确认移除模型 {specCap.DisplayName}？",
+                        Content = $"将删除本地模型文件 {specCap.FileName}（释放约 {specCap.SizeLabel} 空间），不影响其他模型与游戏译文。",
+                        PrimaryButtonText = "确认移除",
+                        CloseButtonText = "取消",
+                        DefaultButton = ContentDialogButton.Close,
+                        XamlRoot = this.Content.XamlRoot
+                    };
+                    if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+                    _localAi.RemoveModel(_cacheDir, specCap);
+                    ShowBridgeTestMessage($"已移除本地模型「{specCap.DisplayName}」。");
+                    RenderLocalModelsList();
+                };
+                actions.Children.Add(removeBtn);
+            }
+
+            Grid.SetColumn(actions, 1);
+            grid.Children.Add(left);
+            grid.Children.Add(actions);
+            card.Child = grid;
+            LocalModelsListPanel.Children.Add(card);
+        }
+    }
+
+    private async Task DeployLocalModelAsync(LocalModelSpec spec)
+    {
+        if (_isBusy) return;
+        _modelOpCts = new CancellationTokenSource();
+        SetBusy(true, $"准备一键部署本地模型 {spec.DisplayName}...");
+        try
+        {
+            await _localAi.DeployModelAsync(
+                _cacheDir,
+                spec,
+                _settings.MirrorPrefix,
+                _settings.HfMirrorPrefix,
+                (stage, dl, total) =>
+                {
+                    OnNativeProgressChanged(stage, (ulong)Math.Max(0, dl), (ulong)Math.Max(0, total), 0);
+                },
+                _modelOpCts.Token
+            );
+
+            _settings.SelectedLocalModelId = spec.Id;
+            _settings.BridgeMode = "LocalLlm";
+            SaveSettings();
+            ConfigureBridgeFromSettings();
+            ShowBridgeTestMessage($"模型「{spec.DisplayName}」部署完成！点击「启动网关」或「测试翻译」即可体验离线秒翻。");
+            AppendLog($"本地模型部署完成: {spec.DisplayName}");
+        }
+        catch (OperationCanceledException)
+        {
+            ShowBridgeTestMessage($"已取消部署模型「{spec.DisplayName}」。");
+        }
+        catch (Exception ex)
+        {
+            ShowBridgeTestMessage($"部署模型失败：{ex.Message}");
+            AppendLog($"部署模型失败: {ex.Message}");
+        }
+        finally
+        {
+            _modelOpCts?.Dispose();
+            _modelOpCts = null;
+            SetBusy(false);
+            RenderLocalModelsList();
+            ApplyBridgeModeVisuals();
         }
     }
 

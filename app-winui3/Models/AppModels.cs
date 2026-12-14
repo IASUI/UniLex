@@ -36,6 +36,19 @@ internal sealed class UserSettings
     public string BaiduAppSecret { get; set; } = "";
     public string GoogleApiKey { get; set; } = "";
     public Dictionary<string, string> ExtraIniDefaults { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // 本地翻译网关与离线 AI 模型配置 (v1.7.0)
+    public string BridgeMode { get; set; } = "FreeFast"; // "FreeFast" | "LocalLlm" | "ExternalOpenAi"
+    public int BridgePort { get; set; } = 18765;
+    public int BridgeMinIntervalMs { get; set; } = 180;
+    public bool BridgeAutoStart { get; set; } = false;
+    public bool AutoStartLocalModelOnLaunch { get; set; } = true;
+    public string SelectedLocalModelId { get; set; } = "sakura-1.5b-q4";
+    public int LocalLlmPort { get; set; } = 18766;
+    public string ExternalApiBaseUrl { get; set; } = "http://127.0.0.1:11434/v1";
+    public string ExternalApiModel { get; set; } = "qwen2.5:1.5b";
+    public string ExternalApiKey { get; set; } = "";
+    public string HfMirrorPrefix { get; set; } = "https://hf-mirror.com";
 }
 
 internal sealed class ManagedGameRecord
