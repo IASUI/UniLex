@@ -172,35 +172,47 @@ internal sealed class LocalAiModelService : IDisposable
         Action<string, long, long> onProgress,
         CancellationToken ct)
     {
-        onProgress("正在查询最新 llama.cpp (Vulkan) 便携推理引擎...", 0, 0);
+        onProgress("正在查询最新 llama.cpp (bXXXX Vulkan) 便携推理引擎...", 0, 0);
 
-        // 通过无 API 限流网页通道获取 ggml-org/llama.cpp 最新 Tag 与附件列表
-        using var noRedirHandler = new HttpClientHandler { UseProxy = true, AllowAutoRedirect = false };
-        using var noRedir = new HttpClient(noRedirHandler) { Timeout = TimeSpan.FromSeconds(20) };
-        noRedir.DefaultRequestHeaders.UserAgent.ParseAdd("UniLex/1.7");
+        // 注意：ggml-org/llama.cpp 的 /releases/latest 可能指向不含二进制的杂项标签（如 v1.1.1），
+        // 必须从 /releases 列表抓取最新的 bXXXX 构建标签（最多顺延检查前 3 个防止刚发版附件尚未传完）。
+        var relPageHtml = await _http.GetStringAsync("https://github.com/ggml-org/llama.cpp/releases", ct).ConfigureAwait(false);
+        var bTags = Regex.Matches(relPageHtml, @"/ggml-org/llama\.cpp/releases/tag/(b\d+)", RegexOptions.IgnoreCase)
+            .Select(m => m.Groups[1].Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(3)
+            .ToList();
 
-        using var latestResp = await noRedir.GetAsync("https://github.com/ggml-org/llama.cpp/releases/latest", ct).ConfigureAwait(false);
-        var loc = latestResp.Headers.Location?.ToString() ?? "";
-        var mTag = Regex.Match(loc, @"/releases/tag/([^/?#]+)");
-        if (!mTag.Success) throw new InvalidOperationException("未能获取 llama.cpp 最新版本标签。");
-        var tag = mTag.Groups[1].Value;
+        if (bTags.Count == 0)
+            throw new InvalidOperationException("未能从 llama.cpp Releases 页面解析到 bXXXX 构建标签。");
 
-        var assetsHtml = await _http.GetStringAsync($"https://github.com/ggml-org/llama.cpp/releases/expanded_assets/{tag}", ct).ConfigureAwait(false);
-        // 优先 Vulkan x64（N 卡/A 卡/核显通用加速），其次 CPU x64
-        var mAsset = Regex.Match(assetsHtml, @"href=""(/ggml-org/llama\.cpp/releases/download/[^""]+win-vulkan-x64\.zip)""", RegexOptions.IgnoreCase);
-        if (!mAsset.Success)
-            mAsset = Regex.Match(assetsHtml, @"href=""(/ggml-org/llama\.cpp/releases/download/[^""]+win-cpu-x64\.zip)""", RegexOptions.IgnoreCase);
-        if (!mAsset.Success)
-            throw new InvalidOperationException($"在 llama.cpp {tag} 中未找到 Windows x64 便携包。");
+        string? matchedTag = null;
+        string? rawAssetRel = null;
+        foreach (var tag in bTags)
+        {
+            var assetsHtml = await _http.GetStringAsync($"https://github.com/ggml-org/llama.cpp/releases/expanded_assets/{tag}", ct).ConfigureAwait(false);
+            var mAsset = Regex.Match(assetsHtml, @"href=""(/ggml-org/llama\.cpp/releases/download/[^""]+win-vulkan-x64\.zip)""", RegexOptions.IgnoreCase);
+            if (!mAsset.Success)
+                mAsset = Regex.Match(assetsHtml, @"href=""(/ggml-org/llama\.cpp/releases/download/[^""]+win-cpu-x64\.zip)""", RegexOptions.IgnoreCase);
+            if (mAsset.Success)
+            {
+                matchedTag = tag;
+                rawAssetRel = mAsset.Groups[1].Value;
+                break;
+            }
+        }
 
-        var rawUrl = "https://github.com" + mAsset.Groups[1].Value;
+        if (matchedTag is null || rawAssetRel is null)
+            throw new InvalidOperationException($"在 llama.cpp ({string.Join(", ", bTags)}) 中未找到 Windows x64 便携包。");
+
+        var rawUrl = "https://github.com" + rawAssetRel;
         var finalUrl = ApplyMirrorPrefix(rawUrl, githubMirrorPrefix);
 
         var rtDir = GetRuntimeDir(cacheDir);
         Directory.CreateDirectory(rtDir);
         var zipPath = Path.Combine(rtDir, "llama-runtime.zip");
 
-        await DownloadFileWithProgressAsync(finalUrl, zipPath, $"下载 llama.cpp 推理引擎 ({tag})", onProgress, ct).ConfigureAwait(false);
+        await DownloadFileWithProgressAsync(finalUrl, zipPath, $"下载 llama.cpp 推理引擎 ({matchedTag})", onProgress, ct).ConfigureAwait(false);
 
         onProgress("正在解压 llama.cpp 推理引擎...", 0, 0);
         ZipFile.ExtractToDirectory(zipPath, rtDir, overwriteFiles: true);
