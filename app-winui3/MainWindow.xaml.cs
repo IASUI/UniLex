@@ -50,7 +50,8 @@ public sealed partial class MainWindow : Window
     private readonly string _installRoot;
     private readonly bool _isPortableMode;
     private readonly string _storagePointerPath;
-    private string? _customDataRoot;
+    private string? _customDataDir;
+    private string? _customCacheDir;
     private string _cacheDir = "";
     private string _dataDir = "";
     private LocalStoreService _store = null!;
@@ -116,10 +117,10 @@ public sealed partial class MainWindow : Window
             ? Path.Combine(_installRoot, "storage.json")
             : Path.Combine(roamingRoot, "UniLex", "storage.json");
 
-        _customDataRoot = ReadCustomDataRoot(_storagePointerPath);
+        (_customDataDir, _customCacheDir) = ReadCustomStorageDirs(_storagePointerPath);
         ResolveActiveStoragePaths();
 
-        if (!_isPortableMode && string.IsNullOrWhiteSpace(_customDataRoot))
+        if (!_isPortableMode && string.IsNullOrWhiteSpace(_customDataDir) && string.IsNullOrWhiteSpace(_customCacheDir))
         {
             MigrateLegacyInstallDataIfNeeded(_installRoot, _dataDir, _cacheDir);
         }
@@ -1310,6 +1311,8 @@ public sealed partial class MainWindow : Window
                                         && File.Exists(Path.Combine(info!.GameDir, launchFile));
         OpenConfigBtn.IsEnabled = info is not null && info.HasConfig && !string.IsNullOrEmpty(info.ConfigPath);
         OpenTransDirBtn.IsEnabled = info is not null && !string.IsNullOrEmpty(info.TranslationDir);
+        if (ClearTransCacheBtn is not null)
+            ClearTransCacheBtn.IsEnabled = info is not null && !string.IsNullOrEmpty(info.TranslationDir) && Directory.Exists(info.TranslationDir);
     }
 
     // ==================== 排版预设与摘要 ====================
@@ -2540,159 +2543,178 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private sealed record StoragePointer(string? DataRoot);
+    private sealed record StoragePointer(string? DataRoot = null, string? DataDir = null, string? CacheDir = null);
 
-    private static string? ReadCustomDataRoot(string pointerPath)
+    private static (string? DataDir, string? CacheDir) ReadCustomStorageDirs(string pointerPath)
     {
         try
         {
-            if (!File.Exists(pointerPath)) return null;
+            if (!File.Exists(pointerPath)) return (null, null);
             var obj = JsonSerializer.Deserialize<StoragePointer>(File.ReadAllText(pointerPath));
-            var root = obj?.DataRoot?.Trim();
-            return string.IsNullOrWhiteSpace(root) ? null : root;
+            if (obj is null) return (null, null);
+
+            string? d = string.IsNullOrWhiteSpace(obj.DataDir) ? null : obj.DataDir.Trim();
+            string? c = string.IsNullOrWhiteSpace(obj.CacheDir) ? null : obj.CacheDir.Trim();
+
+            // 向后兼容旧版单一 DataRoot 字段
+            if (d is null && c is null && !string.IsNullOrWhiteSpace(obj.DataRoot))
+            {
+                var root = obj.DataRoot.Trim().TrimEnd('\\', '/');
+                if (string.Equals(Path.GetFileName(root), "data", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parent = Directory.GetParent(root)?.FullName ?? root;
+                    d = root;
+                    c = Path.Combine(parent, "cache");
+                }
+                else
+                {
+                    d = Path.Combine(root, "data");
+                    c = Path.Combine(root, "cache");
+                }
+            }
+            return (d, c);
         }
-        catch { return null; }
+        catch { return (null, null); }
     }
 
-    private void SaveCustomDataRoot(string? customRoot)
+    private void SaveCustomStorageDirs(string? customDataDir, string? customCacheDir)
     {
         try
         {
             var dir = Path.GetDirectoryName(_storagePointerPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            if (string.IsNullOrWhiteSpace(customRoot))
+            if (string.IsNullOrWhiteSpace(customDataDir) && string.IsNullOrWhiteSpace(customCacheDir))
             {
                 if (File.Exists(_storagePointerPath)) File.Delete(_storagePointerPath);
             }
             else
             {
-                var json = JsonSerializer.Serialize(new StoragePointer(customRoot.Trim()), new JsonSerializerOptions { WriteIndented = true });
+                var ptr = new StoragePointer(
+                    DataRoot: null,
+                    DataDir: string.IsNullOrWhiteSpace(customDataDir) ? null : customDataDir.Trim(),
+                    CacheDir: string.IsNullOrWhiteSpace(customCacheDir) ? null : customCacheDir.Trim()
+                );
+                var json = JsonSerializer.Serialize(ptr, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(_storagePointerPath, json, Encoding.UTF8);
             }
         }
         catch { }
     }
 
-    private (string DataDir, string CacheDir) ComputeStoragePaths(string? customRoot)
-    {
-        if (!string.IsNullOrWhiteSpace(customRoot))
-        {
-            var root = customRoot.Trim().TrimEnd('\\', '/');
-            // 防止用户直接选择名为 data 的目录时出现 data\data 嵌套
-            if (string.Equals(Path.GetFileName(root), "data", StringComparison.OrdinalIgnoreCase))
-            {
-                var parent = Directory.GetParent(root)?.FullName ?? root;
-                return (root, Path.Combine(parent, "cache"));
-            }
-            return (Path.Combine(root, "data"), Path.Combine(root, "cache"));
-        }
-        if (_isPortableMode)
-        {
-            return (Path.Combine(_installRoot, "data"), Path.Combine(_installRoot, "cache"));
-        }
-        var roamingRoot = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        var localRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return (Path.Combine(roamingRoot, "UniLex"), Path.Combine(localRoot, "UniLex", "Cache"));
-    }
+    private string ComputeDefaultDataDir() => _isPortableMode
+        ? Path.Combine(_installRoot, "data")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UniLex");
+
+    private string ComputeDefaultCacheDir() => _isPortableMode
+        ? Path.Combine(_installRoot, "cache")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UniLex", "Cache");
 
     private void ResolveActiveStoragePaths()
     {
-        (_dataDir, _cacheDir) = ComputeStoragePaths(_customDataRoot);
+        _dataDir = string.IsNullOrWhiteSpace(_customDataDir) ? ComputeDefaultDataDir() : _customDataDir.Trim().TrimEnd('\\', '/');
+        _cacheDir = string.IsNullOrWhiteSpace(_customCacheDir) ? ComputeDefaultCacheDir() : _customCacheDir.Trim().TrimEnd('\\', '/');
     }
 
     private void UpdateStorageModeUi()
     {
-        bool isCustom = !string.IsNullOrWhiteSpace(_customDataRoot);
+        bool hasCustomData = !string.IsNullOrWhiteSpace(_customDataDir);
+        bool hasCustomCache = !string.IsNullOrWhiteSpace(_customCacheDir);
+
         if (StorageModeBadgeText is not null)
-            StorageModeBadgeText.Text = isCustom ? "自定义数据目录" : (_isPortableMode ? "绿色便携模式" : "标准安装模式");
+            StorageModeBadgeText.Text = (hasCustomData || hasCustomCache) ? "自定义存储目录" : (_isPortableMode ? "绿色便携模式" : "标准安装模式");
 
         if (ResetDataDirBtn is not null)
-            ResetDataDirBtn.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+            ResetDataDirBtn.Visibility = hasCustomData ? Visibility.Visible : Visibility.Collapsed;
+        if (ResetCacheDirBtn is not null)
+            ResetCacheDirBtn.Visibility = hasCustomCache ? Visibility.Visible : Visibility.Collapsed;
 
         if (DataDirDisplayText is not null)
         {
-            DataDirDisplayText.Text = isCustom
-                ? $"自定义：{_customDataRoot}（配置与缓存均在此目录，换目录重装自动延续）"
-                : (_isPortableMode
-                    ? $"默认（便携）：{_installRoot}（.\\data 与 .\\cache）"
-                    : $"默认（标准）：{_dataDir}（换目录重装不丢数据）");
+            DataDirDisplayText.Text = hasCustomData
+                ? $"自定义：{_dataDir}"
+                : $"默认：{(_isPortableMode ? "便携" : "标准")} · {_dataDir}";
+        }
+
+        if (CacheDirDisplayText is not null)
+        {
+            CacheDirDisplayText.Text = hasCustomCache
+                ? $"自定义：{_cacheDir}"
+                : $"默认：{(_isPortableMode ? "便携" : "标准")} · {_cacheDir}";
         }
 
         if (CacheStorageModeText is not null)
         {
-            CacheStorageModeText.Text = isCustom
-                ? $"自定义存储目录：配置存 {_dataDir}，缓存存 {_cacheDir}"
-                : (_isPortableMode
-                    ? "绿色便携模式：配置与缓存均保存在程序目录内（.\\data 与 .\\cache）"
-                    : $"标准安装模式：配置存 {_dataDir}（重装换目录不丢），缓存存 {_cacheDir}");
+            CacheStorageModeText.Text = $"配置目录：{_dataDir}  |  缓存目录：{_cacheDir}";
         }
     }
 
-    private static int CopyStorageBetweenDirs(string srcDataDir, string srcCacheDir, string dstDataDir, string dstCacheDir, bool overwriteExisting, bool deleteSourceAfterCopy)
+    private static int CopyDataFiles(string srcDataDir, string dstDataDir, bool overwriteExisting, bool deleteSourceAfterCopy)
     {
         int count = 0;
-        if (!string.Equals(srcDataDir, dstDataDir, StringComparison.OrdinalIgnoreCase) && Directory.Exists(srcDataDir))
+        if (string.Equals(srcDataDir, dstDataDir, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(srcDataDir)) return 0;
+        Directory.CreateDirectory(dstDataDir);
+        foreach (var file in new[] { "settings.json", "games.json" })
         {
-            Directory.CreateDirectory(dstDataDir);
-            foreach (var file in new[] { "settings.json", "games.json" })
+            var src = Path.Combine(srcDataDir, file);
+            var dst = Path.Combine(dstDataDir, file);
+            if (!File.Exists(src)) continue;
+            if (overwriteExisting || !File.Exists(dst))
             {
-                var src = Path.Combine(srcDataDir, file);
-                var dst = Path.Combine(dstDataDir, file);
-                if (!File.Exists(src)) continue;
-                if (overwriteExisting || !File.Exists(dst))
-                {
-                    File.Copy(src, dst, overwrite: true);
-                    count++;
-                }
-                if (deleteSourceAfterCopy)
-                {
-                    try { File.Delete(src); } catch { }
-                }
+                File.Copy(src, dst, overwrite: true);
+                count++;
             }
-        }
-
-        var srcPkgs = Path.Combine(srcCacheDir, "packages");
-        var dstPkgs = Path.Combine(dstCacheDir, "packages");
-        if (!string.Equals(srcPkgs, dstPkgs, StringComparison.OrdinalIgnoreCase) && Directory.Exists(srcPkgs))
-        {
-            Directory.CreateDirectory(dstPkgs);
-            foreach (var src in Directory.EnumerateFiles(srcPkgs))
+            if (deleteSourceAfterCopy)
             {
-                var dst = Path.Combine(dstPkgs, Path.GetFileName(src));
-                if (overwriteExisting || !File.Exists(dst))
-                {
-                    File.Copy(src, dst, overwrite: true);
-                    count++;
-                }
-                if (deleteSourceAfterCopy)
-                {
-                    try { File.Delete(src); } catch { }
-                }
+                try { File.Delete(src); } catch { }
             }
         }
         return count;
     }
 
-    private async Task SwitchDataDirectoryAsync(string? newCustomRoot)
+    private static int CopyCacheFiles(string srcCacheDir, string dstCacheDir, bool overwriteExisting, bool deleteSourceAfterCopy)
     {
-        var (newDataDir, newCacheDir) = ComputeStoragePaths(newCustomRoot);
-        if (string.Equals(newDataDir, _dataDir, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(newCacheDir, _cacheDir, StringComparison.OrdinalIgnoreCase))
+        int count = 0;
+        var srcPkgs = Path.Combine(srcCacheDir, "packages");
+        var dstPkgs = Path.Combine(dstCacheDir, "packages");
+        if (string.Equals(srcPkgs, dstPkgs, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(srcPkgs)) return 0;
+        Directory.CreateDirectory(dstPkgs);
+        foreach (var src in Directory.EnumerateFiles(srcPkgs))
         {
-            AppUpdateStatusText.Text = "所选目录与当前存储目录相同，无需迁移。";
+            var dst = Path.Combine(dstPkgs, Path.GetFileName(src));
+            if (overwriteExisting || !File.Exists(dst))
+            {
+                File.Copy(src, dst, overwrite: true);
+                count++;
+            }
+            if (deleteSourceAfterCopy)
+            {
+                try { File.Delete(src); } catch { }
+            }
+        }
+        return count;
+    }
+
+    private async Task SwitchSingleStorageDirAsync(bool isCache, string? newDirRaw)
+    {
+        var label = isCache ? "插件缓存目录" : "配置与游戏库目录";
+        var currentDir = isCache ? _cacheDir : _dataDir;
+        var targetDir = string.IsNullOrWhiteSpace(newDirRaw)
+            ? (isCache ? ComputeDefaultCacheDir() : ComputeDefaultDataDir())
+            : newDirRaw.Trim().TrimEnd('\\', '/');
+
+        if (string.Equals(targetDir, currentDir, StringComparison.OrdinalIgnoreCase))
+        {
+            AppUpdateStatusText.Text = $"所选{label}与当前目录相同，无需迁移。";
             return;
         }
 
-        // 如果目标目录本身直接存放了旧版 settings.json / games.json（无 data 子目录），也一并兼容识别
-        bool targetHasDirectLegacy = !string.IsNullOrWhiteSpace(newCustomRoot)
-            && (File.Exists(Path.Combine(newCustomRoot, "settings.json")) || File.Exists(Path.Combine(newCustomRoot, "games.json")));
-        bool targetAlreadyHasData = File.Exists(Path.Combine(newDataDir, "settings.json"))
-            || File.Exists(Path.Combine(newDataDir, "games.json"))
-            || targetHasDirectLegacy;
+        bool targetHasData = isCache
+            ? Directory.Exists(Path.Combine(targetDir, "packages")) && Directory.EnumerateFiles(Path.Combine(targetDir, "packages")).Any()
+            : File.Exists(Path.Combine(targetDir, "settings.json")) || File.Exists(Path.Combine(targetDir, "games.json"));
 
         var keepTargetCheck = new CheckBox
         {
-            Content = "迁入保留：目标目录已有配置/缓存时直接保留（仅补齐缺失文件）",
+            Content = "迁入保留：目标目录已有文件时直接保留（仅补齐缺失文件）",
             IsChecked = true
         };
         var keepSourceCheck = new CheckBox
@@ -2704,16 +2726,16 @@ public sealed partial class MainWindow : Window
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(new TextBlock
         {
-            Text = $"新配置目录：{newDataDir}\n新缓存目录：{newCacheDir}",
+            Text = $"原{label}：{currentDir}\n新{label}：{targetDir}",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Opacity = 0.85
         });
-        if (targetAlreadyHasData)
+        if (targetHasData)
         {
             panel.Children.Add(new TextBlock
             {
-                Text = "检测到目标目录中已存在 UniLex 配置数据，默认启用「迁入保留」不会覆盖你已有的设置。",
+                Text = $"检测到目标目录已存在{(isCache ? "插件缓存包" : "UniLex 配置文件")}，默认启用「迁入保留」不会覆盖已有内容。",
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Foreground = new SolidColorBrush(Color.FromArgb(255, 52, 211, 153))
@@ -2724,7 +2746,7 @@ public sealed partial class MainWindow : Window
 
         var dialog = new ContentDialog
         {
-            Title = string.IsNullOrWhiteSpace(newCustomRoot) ? "恢复默认存储目录并迁移？" : "更改数据存储目录并自动迁移？",
+            Title = string.IsNullOrWhiteSpace(newDirRaw) ? $"恢复默认{label}？" : $"更改{label}并自动迁移？",
             Content = panel,
             PrimaryButtonText = "确认切换并迁移",
             CloseButtonText = "取消",
@@ -2737,34 +2759,37 @@ public sealed partial class MainWindow : Window
         bool overwriteTarget = keepTargetCheck.IsChecked != true;
         bool deleteSource = keepSourceCheck.IsChecked != true;
 
-        // 若目标根目录直接有旧版 settings.json，先规范迁入其 data 子目录保留
-        if (targetHasDirectLegacy && !string.IsNullOrWhiteSpace(newCustomRoot))
+        int migrated = isCache
+            ? CopyCacheFiles(_cacheDir, targetDir, overwriteTarget, deleteSource)
+            : CopyDataFiles(_dataDir, targetDir, overwriteTarget, deleteSource);
+
+        if (isCache)
+            _customCacheDir = string.IsNullOrWhiteSpace(newDirRaw) ? null : targetDir;
+        else
+            _customDataDir = string.IsNullOrWhiteSpace(newDirRaw) ? null : targetDir;
+
+        SaveCustomStorageDirs(_customDataDir, _customCacheDir);
+        ResolveActiveStoragePaths();
+
+        if (!isCache)
         {
-            CopyStorageBetweenDirs(newCustomRoot, newCustomRoot, newDataDir, newCacheDir, overwriteExisting: false, deleteSourceAfterCopy: false);
+            _store = new LocalStoreService(_dataDir);
+            _isInitializing = true;
+            LoadLocalState();
+            ApplyThemeFromSettings();
+            ApplyConfigScopeVisuals();
+            UpdateConfigPageHeader();
+            RenderAllIniEntries(IniSearchBox?.Text ?? "");
+            UpdateAdvancedSummary();
+            _isInitializing = false;
+            RenderGamesHistory();
         }
 
-        int migrated = CopyStorageBetweenDirs(_dataDir, _cacheDir, newDataDir, newCacheDir, overwriteTarget, deleteSource);
-
-        _customDataRoot = string.IsNullOrWhiteSpace(newCustomRoot) ? null : newCustomRoot.Trim();
-        SaveCustomDataRoot(_customDataRoot);
-        ResolveActiveStoragePaths();
-        _store = new LocalStoreService(_dataDir);
-
-        _isInitializing = true;
-        LoadLocalState();
-        ApplyThemeFromSettings();
-        ApplyConfigScopeVisuals();
-        UpdateConfigPageHeader();
-        RenderAllIniEntries(IniSearchBox?.Text ?? "");
-        UpdateAdvancedSummary();
-        _isInitializing = false;
-
         UpdateStorageModeUi();
-        RenderGamesHistory();
         await RefreshCacheInfoAsync();
 
-        var keepHint = targetAlreadyHasData && !overwriteTarget ? "（已保留目标目录原有配置）" : "";
-        AppUpdateStatusText.Text = $"存储目录已切换至 {_dataDir}，自动迁移 {migrated} 个文件{keepHint}，已立即生效！";
+        var keepHint = targetHasData && !overwriteTarget ? "（已保留目标目录原有文件）" : "";
+        AppUpdateStatusText.Text = $"{label}已切换至 {targetDir}，迁移 {migrated} 个文件{keepHint}，已立即生效！";
     }
 
     private async void ChangeDataDir_Click(object sender, RoutedEventArgs e)
@@ -2776,36 +2801,81 @@ public sealed partial class MainWindow : Window
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
             var folder = await picker.PickSingleFolderAsync();
             if (folder is null) return;
-            await SwitchDataDirectoryAsync(folder.Path);
+            await SwitchSingleStorageDirAsync(isCache: false, folder.Path);
         }
-        catch (Exception ex)
-        {
-            AppUpdateStatusText.Text = $"更改数据目录失败：{ex.Message}";
-        }
+        catch (Exception ex) { AppUpdateStatusText.Text = $"更改配置目录失败：{ex.Message}"; }
     }
 
     private async void ResetDataDir_Click(object sender, RoutedEventArgs e)
     {
+        try { await SwitchSingleStorageDirAsync(isCache: false, null); }
+        catch (Exception ex) { AppUpdateStatusText.Text = $"恢复默认配置目录失败：{ex.Message}"; }
+    }
+
+    private async void ChangeCacheDir_Click(object sender, RoutedEventArgs e)
+    {
         try
         {
-            await SwitchDataDirectoryAsync(null);
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null) return;
+            await SwitchSingleStorageDirAsync(isCache: true, folder.Path);
         }
-        catch (Exception ex)
-        {
-            AppUpdateStatusText.Text = $"恢复默认目录失败：{ex.Message}";
-        }
+        catch (Exception ex) { AppUpdateStatusText.Text = $"更改缓存目录失败：{ex.Message}"; }
+    }
+
+    private async void ResetCacheDir_Click(object sender, RoutedEventArgs e)
+    {
+        try { await SwitchSingleStorageDirAsync(isCache: true, null); }
+        catch (Exception ex) { AppUpdateStatusText.Text = $"恢复默认缓存目录失败：{ex.Message}"; }
     }
 
     private static int MigrateLegacyInstallDataIfNeeded(string sourceRoot, string targetDataDir, string targetCacheDir, bool overwrite = false)
     {
-        return CopyStorageBetweenDirs(
-            Path.Combine(sourceRoot, "data"),
-            Path.Combine(sourceRoot, "cache"),
-            targetDataDir,
-            targetCacheDir,
-            overwriteExisting: overwrite,
-            deleteSourceAfterCopy: false
-        );
+        return CopyDataFiles(Path.Combine(sourceRoot, "data"), targetDataDir, overwrite, false)
+             + CopyCacheFiles(Path.Combine(sourceRoot, "cache"), targetCacheDir, overwrite, false);
+    }
+
+    private async void ClearTransCache_Click(object sender, RoutedEventArgs e)
+    {
+        var transDir = _lastGameInfo?.TranslationDir;
+        if (string.IsNullOrWhiteSpace(transDir) || !Directory.Exists(transDir)) return;
+
+        var dialog = new ContentDialog
+        {
+            Title = "确认清空当前游戏的自动译文缓存？",
+            Content = $"将清空 {transDir} 下的 _AutoGeneratedTranslations.txt（保留其他手动词典文件）。\n\n清理后回到游戏按 ALT + R 或重启游戏，所有文本将按最新换行/断行与翻译引擎设置重新翻译。",
+            PrimaryButtonText = "确认清空",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = this.Content.XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        try
+        {
+            int cleared = 0;
+            foreach (var file in Directory.EnumerateFiles(transDir, "_AutoGeneratedTranslations*.txt", SearchOption.AllDirectories))
+            {
+                File.WriteAllText(file, string.Empty, Encoding.UTF8);
+                cleared++;
+            }
+            SetUserStatus(
+                "success",
+                "已清空当前游戏自动译文缓存",
+                $"共重置 {cleared} 个自动译文文件",
+                "✓ 旧单行/旧引擎译文缓存已清空",
+                "→ 切回游戏按 ALT + R 热重载（或重启游戏）即可按最新换行规则重新翻译"
+            );
+            AppendLog($"已清空译文缓存目录 {transDir}（共重置 {cleared} 个文件）。");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"清空译文缓存失败: {ex.Message}");
+        }
     }
 
     private void OpenAppRoot_Click(object sender, RoutedEventArgs e) => OpenInExplorer(_installRoot);
